@@ -1,0 +1,99 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>OniPlus</AssemblyName>
+    <RootNamespace>OniPlus</RootNamespace>
+    <!-- Copy NuGet dependencies (PLib.dll) next to OniPlus.dll so ILRepack can merge them. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- Pin the ILRepack config path as forward slashes so the package finds it on macOS and Windows. -->
+    <ILRepackTargetsFile>$(MSBuildProjectDirectory)/ILRepack.targets</ILRepackTargetsFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="PLib" Version="4.26.0">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <PackageReference Include="ILRepack.Lib.MSBuild.Task" Version="2.0.48">
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <!-- PLib pulls Lib.Harmony.Ref transitively; exclude it so compilation binds to the game's 0Harmony.dll instead. -->
+    <PackageReference Include="Lib.Harmony.Ref" Version="2.4.2" ExcludeAssets="all" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- Game managed assemblies: compile-time references only, never copied to the output directory. -->
+  <ItemGroup Condition="'$(GameManagedDir)' != ''">
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(GameManagedDir)/Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Assembly-CSharp-firstpass">
+      <HintPath>$(GameManagedDir)/Assembly-CSharp-firstpass.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameManagedDir)/0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(GameManagedDir)/Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(GameManagedDir)/UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(GameManagedDir)/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(GameManagedDir)/UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(GameManagedDir)/Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(GameManagedDir)/UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Blueprints Expanded is another mod: compile against it when present, never ship it with OniPlus. -->
+  <ItemGroup Condition="'$(BlueprintsV2Dir)' != ''">
+    <Reference Include="BlueprintsV2">
+      <HintPath>$(BlueprintsV2Dir)/BlueprintsV2.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Fail with actionable messages during build (not during restore) when game paths are missing. -->
+  <Target Name="OniPlusValidateGameReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(GameManagedDir)' == ''"
+           Text="OniPlus build requires GameManagedDir. Copy Directory.Build.props.example to Directory.Build.props and set GameManagedDir to ONI's Managed folder or local-refs/Managed." />
+    <Error Condition="'$(GameManagedDir)' != '' and !Exists('$(GameManagedDir)')"
+           Text="GameManagedDir does not exist: '$(GameManagedDir)'. Update Directory.Build.props." />
+    <Error Condition="'$(BlueprintsV2Dir)' == ''"
+           Text="OniPlus build requires BlueprintsV2Dir. Set BlueprintsV2Dir in Directory.Build.props to the folder containing BlueprintsV2.dll." />
+    <Error Condition="'$(BlueprintsV2Dir)' != '' and !Exists('$(BlueprintsV2Dir)/BlueprintsV2.dll')"
+           Text="BlueprintsV2.dll was not found under BlueprintsV2Dir='$(BlueprintsV2Dir)'. Update Directory.Build.props." />
+    <ItemGroup>
+      <_OniPlusRequiredGameAssembly Include="Assembly-CSharp.dll;Assembly-CSharp-firstpass.dll;0Harmony.dll;Newtonsoft.Json.dll;UnityEngine.dll;UnityEngine.CoreModule.dll;UnityEngine.UI.dll;Unity.TextMeshPro.dll;UnityEngine.InputLegacyModule.dll" />
+    </ItemGroup>
+    <Error Condition="'$(GameManagedDir)' != '' and Exists('$(GameManagedDir)') and !Exists('$(GameManagedDir)/%(_OniPlusRequiredGameAssembly.Identity)')"
+           Text="Required game assembly '%(_OniPlusRequiredGameAssembly.Identity)' was not found under GameManagedDir='$(GameManagedDir)'. Check Directory.Build.props." />
+  </Target>
+
+  <!-- Optional deployment: dotnet build -p:DeployOniPlusMod=true -->
+  <Target Name="OniPlusDeployToDevMods" AfterTargets="OniPlusMergePLib" Condition="'$(DeployOniPlusMod)' == 'true'">
+    <Error Condition="'$(OniDevModsDir)' == ''"
+           Text="DeployOniPlusMod is true but OniDevModsDir is empty. Configure OniDevModsDir in Directory.Build.props." />
+    <MakeDir Directories="$(OniDevModsDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(OniDevModsDir)" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)/mod.yaml;$(MSBuildProjectDirectory)/mod_info.yaml" DestinationFolder="$(OniDevModsDir)" />
+  </Target>
+
+</Project>

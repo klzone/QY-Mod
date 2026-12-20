@@ -1,0 +1,34 @@
+<Project>
+
+  <!--
+    Imported by ILRepack.Lib.MSBuild.Task through ILRepackTargetsFile.
+
+    Merge ONLY PLib.dll into OniPlus.dll. Never add 0Harmony.dll, BlueprintsV2.dll, Unity
+    assemblies, or any game assembly to InputAssemblies.
+  -->
+  <Target Name="OniPlusMergePLib" AfterTargets="Build"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(IsCrossTargetingBuild)' != 'true'">
+    <Error Condition="!Exists('$(TargetPath)')"
+           Text="ILRepack: primary assembly not found at '$(TargetPath)'." />
+    <Error Condition="!Exists('$(TargetDir)PLib.dll')"
+           Text="ILRepack: PLib.dll was not copied to '$(TargetDir)'. Ensure CopyLocalLockFileAssemblies=true and PLib 4.26.0 restored correctly." />
+    <ItemGroup>
+      <ILRepackInput Include="$(TargetPath)" />
+      <ILRepackInput Include="$(TargetDir)PLib.dll" />
+    </ItemGroup>
+    <ILRepack
+        InputAssemblies="@(ILRepackInput)"
+        OutputFile="$(TargetPath)"
+        TargetKind="SameAsPrimaryAssembly"
+        Internalize="true"
+        DebugInfo="true"
+        Parallel="true"
+        AllowDuplicateResources="false"
+        LibraryPath="$(GameManagedDir)"
+    />
+    <!-- Leave a single merged OniPlus.dll as the only managed assembly in the output directory. -->
+    <Delete Files="$(TargetDir)PLib.dll" />
+    <Delete Files="$(TargetDir)PLib.xml" Condition="Exists('$(TargetDir)PLib.xml')" />
+  </Target>
+
+</Project>

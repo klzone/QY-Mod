@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  OniPlus local build configuration example.
+
+  Copy this file to Directory.Build.props in the repository root and adjust the paths.
+  Directory.Build.props is git-ignored because it contains machine-local paths.
+
+  - GameManagedDir: ONI's Managed folder containing Assembly-CSharp.dll, Unity DLLs, etc.
+    Use the external-drive Steam path directly, or keep the local cache under
+    local-refs/Managed (git-ignored) so builds do not depend on the external drive.
+  - BlueprintsV2Dir: installed "Blueprints Expanded" mod folder containing BlueprintsV2.dll.
+  - OniDevModsDir: local mods/dev folder for OniPlus, used by the optional deploy target.
+-->
+<Project>
+  <PropertyGroup>
+    <!-- ONI Managed assemblies folder.
+         External-drive example:
+         /Volumes/2T游戏/SteamLibrary/steamapps/common/OxygenNotIncluded/OxygenNotIncluded.app/Contents/Resources/Data/Managed
+         Default below uses the local, git-ignored cache: -->
+    <GameManagedDir>$(MSBuildThisFileDirectory)local-refs/Managed</GameManagedDir>
+
+    <!-- Blueprints Expanded (Steam Workshop 3468585385) folder containing BlueprintsV2.dll. -->
+    <BlueprintsV2Dir>$(HOME)/Library/Application Support/unity.Klei.Oxygen Not Included/mods/Steam/3468585385</BlueprintsV2Dir>
+
+    <!-- Local dev mod folder; the deploy target copies OniPlus.dll, mod.yaml and mod_info.yaml here. -->
+    <OniDevModsDir>$(HOME)/Library/Application Support/unity.Klei.Oxygen Not Included/mods/dev/OniPlus</OniDevModsDir>
+
+    <!-- Set to true to deploy automatically after each build, or pass -p:DeployOniPlusMod=true. -->
+    <DeployOniPlusMod>false</DeployOniPlusMod>
+  </PropertyGroup>
+</Project>
