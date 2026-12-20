@@ -67,6 +67,8 @@
     <Reference Include="BlueprintsV2">
       <HintPath>$(BlueprintsV2Dir)/BlueprintsV2.dll</HintPath>
       <Private>false</Private>
+      <!-- BlueprintsV2 embeds its own public PLib types; keep it out of the global namespace so PLib 4.26.0 types stay unambiguous. Files that need its API use: extern alias BlueprintsV2; -->
+      <Aliases>BlueprintsV2</Aliases>
     </Reference>
   </ItemGroup>
 
