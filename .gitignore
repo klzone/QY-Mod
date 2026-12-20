@@ -1,0 +1,18 @@
+# Build output
+bin/
+obj/
+dist/
+*.nupkg
+
+# IDE / user-local files
+.vs/
+*.user
+.DS_Store
+
+# Machine-local MSBuild overrides (copy Directory.Build.props.example -> Directory.Build.props)
+Directory.Build.props
+
+# Local game assemblies and private content (never committed)
+local-refs/
+content-private/
+data-private/
