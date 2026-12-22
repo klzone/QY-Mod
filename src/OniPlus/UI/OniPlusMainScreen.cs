@@ -108,6 +108,8 @@ namespace OniPlus.UI
 			}
 		}
 
+		internal static bool IsPanelOpen => Instance != null && Instance.IsActive();
+
 		private static bool IsInputFocused(GameObject field)
 		{
 			if (field == null)
@@ -176,6 +178,7 @@ namespace OniPlus.UI
 				screen.ReloadAllData();
 				screen.BuildContent();
 				screen.Activate();
+				OniPlusHudButton.RefreshActiveState();
 				Debug.Log("[OniPlus] 主面板已打开（Alt+O / ESC / 右上角 × 关闭）。");
 			}
 			catch (Exception ex)
@@ -432,6 +435,7 @@ namespace OniPlus.UI
 					ImageCache.Clear();
 					if (Instance == this)
 						Instance = null;
+					OniPlusHudButton.RefreshActiveState();
 				}
 				catch (Exception ex)
 				{
@@ -459,6 +463,7 @@ namespace OniPlus.UI
 					ImageCache.Clear();
 					if (Instance == this)
 						Instance = null;
+					OniPlusHudButton.RefreshActiveState();
 					Destroy(gameObject);
 				}
 			}
@@ -480,6 +485,7 @@ namespace OniPlus.UI
 				}
 				if (Instance == this)
 					Instance = null;
+				OniPlusHudButton.RefreshActiveState();
 				deactivated = true;
 				Destroy(gameObject);
 			}

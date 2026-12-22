@@ -93,4 +93,42 @@ namespace OniPlus.Platform
 			return true;
 		}
 	}
+
+	/// <summary>
+	/// Creates the HUD entry icon only for an active colony Game. The button is parented to
+	/// GameScreenManager.ssOverlayCanvas and is destroyed together with the colony Game.
+	/// </summary>
+	[HarmonyPatch(typeof(Game), "OnSpawn")]
+	internal static class GameOnSpawnPatch
+	{
+		[HarmonyPostfix]
+		private static void Postfix()
+		{
+			try
+			{
+				OniPlusHudButton.EnsureCreated();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogError("[OniPlus] 殖民地 HUD 入口初始化异常: " + ex);
+			}
+		}
+	}
+
+	[HarmonyPatch(typeof(Game), "OnCleanUp")]
+	internal static class GameOnCleanUpPatch
+	{
+		[HarmonyPrefix]
+		private static void Prefix()
+		{
+			try
+			{
+				OniPlusHudButton.DestroyInstance();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] 清理殖民地 HUD 入口异常: " + ex.Message);
+			}
+		}
+	}
 }
