@@ -88,16 +88,18 @@ namespace OniPlus.UI
 		{
 			SyncKnowledgeQueryFromInput();
 			knowledgeState.Page = 0;
+			knowledgeState.BodyScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void ClearKnowledgeSearch()
 		{
 			knowledgeState.Query = string.Empty;
 			knowledgeState.Page = 0;
+			knowledgeState.BodyScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void ToggleKnowledgeFavorites()
@@ -105,8 +107,9 @@ namespace OniPlus.UI
 			SyncKnowledgeQueryFromInput();
 			knowledgeState.OnlyFavorites = !knowledgeState.OnlyFavorites;
 			knowledgeState.Page = 0;
+			knowledgeState.BodyScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void CycleKnowledgeChapter()
@@ -115,16 +118,31 @@ namespace OniPlus.UI
 			List<string> options = searchService != null ? searchService.GetArticleChapters() : null;
 			knowledgeState.ChapterFilter = NextFilter(knowledgeState.ChapterFilter, options);
 			knowledgeState.Page = 0;
+			knowledgeState.BodyScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
+		}
+
+		internal void SetKnowledgeChapter(string chapter)
+		{
+			SyncKnowledgeQueryFromInput();
+			string target = chapter ?? string.Empty;
+			if (string.Equals(knowledgeState.ChapterFilter, target, StringComparison.Ordinal))
+				return;
+			knowledgeState.ChapterFilter = target;
+			knowledgeState.Page = 0;
+			knowledgeState.BodyScroll = 1f;
+			BlurSearchInputs();
+			RebuildContent(false, false);
 		}
 
 		internal void ChangeKnowledgePage(int delta)
 		{
 			SyncKnowledgeQueryFromInput();
 			knowledgeState.Page = Math.Max(0, knowledgeState.Page + delta);
+			knowledgeState.BodyScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void SelectArticle(string articleId)
@@ -132,13 +150,15 @@ namespace OniPlus.UI
 			SyncKnowledgeQueryFromInput();
 			if (string.IsNullOrEmpty(articleId))
 				return;
-			if (!string.Equals(knowledgeState.SelectedArticleId, articleId, StringComparison.Ordinal))
+			bool changed = !string.Equals(knowledgeState.SelectedArticleId, articleId, StringComparison.Ordinal);
+			if (changed)
 			{
 				knowledgeState.SelectedArticleId = articleId;
 				knowledgeState.ImageIndex = 0;
+				knowledgeState.BodyScroll = 1f;
 			}
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, !changed);
 		}
 
 		internal void ToggleArticleFavorite(string articleId)
@@ -167,20 +187,30 @@ namespace OniPlus.UI
 			RebuildContent();
 		}
 
+		internal void ZoomArticleImage(int delta)
+		{
+			SyncKnowledgeQueryFromInput();
+			knowledgeState.ImageZoomIndex = Mathf.Clamp(knowledgeState.ImageZoomIndex + delta, 0, UiComponents.ImageZoomLevels.Length - 1);
+			BlurSearchInputs();
+			RebuildContent();
+		}
+
 		internal void SubmitBlueprintSearch()
 		{
 			SyncBlueprintQueryFromInput();
 			blueprintState.Page = 0;
+			blueprintState.DetailScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void ClearBlueprintSearch()
 		{
 			blueprintState.Query = string.Empty;
 			blueprintState.Page = 0;
+			blueprintState.DetailScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void ToggleBlueprintFavorites()
@@ -188,8 +218,9 @@ namespace OniPlus.UI
 			SyncBlueprintQueryFromInput();
 			blueprintState.OnlyFavorites = !blueprintState.OnlyFavorites;
 			blueprintState.Page = 0;
+			blueprintState.DetailScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void CycleBlueprintCategory()
@@ -198,16 +229,31 @@ namespace OniPlus.UI
 			List<string> options = searchService != null ? searchService.GetBlueprintCategories() : null;
 			blueprintState.CategoryFilter = NextFilter(blueprintState.CategoryFilter, options);
 			blueprintState.Page = 0;
+			blueprintState.DetailScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
+		}
+
+		internal void SetBlueprintCategory(string category)
+		{
+			SyncBlueprintQueryFromInput();
+			string target = category ?? string.Empty;
+			if (string.Equals(blueprintState.CategoryFilter, target, StringComparison.Ordinal))
+				return;
+			blueprintState.CategoryFilter = target;
+			blueprintState.Page = 0;
+			blueprintState.DetailScroll = 1f;
+			BlurSearchInputs();
+			RebuildContent(false, false);
 		}
 
 		internal void ChangeBlueprintPage(int delta)
 		{
 			SyncBlueprintQueryFromInput();
 			blueprintState.Page = Math.Max(0, blueprintState.Page + delta);
+			blueprintState.DetailScroll = 1f;
 			BlurSearchInputs();
-			RebuildContent();
+			RebuildContent(false, false);
 		}
 
 		internal void SelectBlueprint(string fileName)
@@ -215,9 +261,62 @@ namespace OniPlus.UI
 			SyncBlueprintQueryFromInput();
 			if (string.IsNullOrEmpty(fileName))
 				return;
+			bool changed = !string.Equals(blueprintState.SelectedBlueprintFile, fileName, StringComparison.OrdinalIgnoreCase);
 			blueprintState.SelectedBlueprintFile = fileName;
+			if (changed)
+			{
+				blueprintState.VisualMode = string.Empty;
+				blueprintState.GuideImageIndex = 0;
+				blueprintState.VisualZoomIndex = UiComponents.DefaultImageZoomIndex;
+				blueprintState.DetailScroll = 1f;
+			}
+			BlurSearchInputs();
+			RebuildContent(false, !changed);
+		}
+
+		internal void SetBlueprintVisualMode(string mode)
+		{
+			SyncBlueprintQueryFromInput();
+			blueprintState.VisualMode = mode ?? string.Empty;
+			blueprintState.GuideImageIndex = 0;
 			BlurSearchInputs();
 			RebuildContent();
+		}
+
+		internal void ShiftGuideImage(int delta, int imageCount)
+		{
+			if (imageCount <= 0)
+				return;
+			SyncBlueprintQueryFromInput();
+			blueprintState.GuideImageIndex = ((blueprintState.GuideImageIndex + delta) % imageCount + imageCount) % imageCount;
+			BlurSearchInputs();
+			RebuildContent();
+		}
+
+		internal void ZoomBlueprintVisual(int delta)
+		{
+			SyncBlueprintQueryFromInput();
+			blueprintState.VisualZoomIndex = Mathf.Clamp(blueprintState.VisualZoomIndex + delta, 0, UiComponents.ImageZoomLevels.Length - 1);
+			BlurSearchInputs();
+			RebuildContent();
+		}
+
+		internal void OpenGuideArticle(string articleId)
+		{
+			if (string.IsNullOrEmpty(articleId))
+				return;
+			activeTab = Tab.Knowledge;
+			knowledgeState.SelectedArticleId = articleId;
+			knowledgeState.Query = string.Empty;
+			knowledgeState.ChapterFilter = string.Empty;
+			knowledgeState.OnlyFavorites = false;
+			knowledgeState.Page = 0;
+			knowledgeState.ImageIndex = 0;
+			knowledgeState.BodyScroll = 1f;
+			knowledgeState.ImageZoomIndex = UiComponents.DefaultImageZoomIndex;
+			BlurSearchInputs();
+			Debug.Log("[OniPlus] 从蓝图攻略跳转到知识库文章：" + articleId);
+			RebuildContent(true, false);
 		}
 
 		internal void ToggleBlueprintFavorite(string fileName)

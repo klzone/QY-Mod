@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using PeterHan.PLib.UI;
 using TMPro;
@@ -23,6 +24,8 @@ namespace OniPlus.UI
 		internal const float ToolbarHeight = 40f;
 		internal const float BodyMinHeight = 460f;
 		internal const float FooterHeight = 28f;
+		internal const int DefaultImageZoomIndex = 2;
+		internal static readonly float[] ImageZoomLevels = { 0.6f, 0.8f, 1f, 1.3f, 1.6f, 2f };
 		internal const int AlignUpperLeft = 0;
 		internal const int AlignUpperCenter = 1;
 		internal const int AlignMiddleLeft = 3;
@@ -52,6 +55,16 @@ namespace OniPlus.UI
 				}
 			}
 			return cachedUiLayer;
+		}
+
+		internal static float ImageZoomFactor(int index)
+		{
+			return ImageZoomLevels[Mathf.Clamp(index, 0, ImageZoomLevels.Length - 1)];
+		}
+
+		internal static string ImageZoomPercentText(int index)
+		{
+			return Mathf.RoundToInt(ImageZoomFactor(index) * 100f) + "%";
 		}
 
 		internal static RectTransform CreateRect(Transform parent, string name)
@@ -202,7 +215,7 @@ namespace OniPlus.UI
 			background.color = PUITuning.Colors.ButtonBlueStyle.inactiveColor;
 			background.raycastTarget = false;
 			Layout(rect.gameObject, flexibleWidth: 1f, minHeight: height, preferredHeight: height, flexibleHeight: 0f);
-			TextMeshProUGUI label = CreateLabel(rect, "Label", text, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 13);
+			TextMeshProUGUI label = CreateLabel(rect, "Label", text, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 15);
 			Stretch(label.rectTransform, 10f, 2f, 10f, 2f);
 			return rect;
 		}
@@ -216,7 +229,7 @@ namespace OniPlus.UI
 			ColorStyleSetting palette = ok ? PUITuning.Colors.ButtonBlueStyle : PUITuning.Colors.ButtonPinkStyle;
 			background.color = palette.inactiveColor;
 			background.raycastTarget = false;
-			TextMeshProUGUI label = CreateText(rect, "Label", text, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis, 13);
+			TextMeshProUGUI label = CreateText(rect, "Label", text, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis, 15);
 			Stretch(label.rectTransform, 10f, 2f, 10f, 2f);
 			return rect;
 		}
@@ -264,6 +277,24 @@ namespace OniPlus.UI
 			if (!string.IsNullOrEmpty(tooltip))
 				AddTooltip(rect.gameObject, tooltip);
 			return button;
+		}
+
+		internal static void SetButtonGold(Button button)
+		{
+			if (button == null)
+				return;
+			Color normal = new Color(0.82f, 0.61f, 0.20f, 1f);
+			Color hover = new Color(0.96f, 0.74f, 0.28f, 1f);
+			Color pressed = new Color(0.70f, 0.50f, 0.14f, 1f);
+			ColorBlock colors = button.colors;
+			colors.normalColor = normal;
+			colors.highlightedColor = hover;
+			colors.pressedColor = pressed;
+			colors.selectedColor = normal;
+			button.colors = colors;
+			Image image = button.GetComponent<Image>();
+			if (image != null)
+				image.color = normal;
 		}
 
 		internal static void AddTooltip(GameObject go, string tooltip)
@@ -316,7 +347,83 @@ namespace OniPlus.UI
 			if (parent != null)
 				root.transform.SetParent(parent, false);
 			Layout(root, minWidth: 240f, preferredWidth: 320f, flexibleWidth: 1f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+			try
+			{
+				foreach (TMP_Text text in root.GetComponentsInChildren<TMP_Text>(true))
+				{
+					if (text != null)
+						text.fontSize = 15;
+				}
+			}
+			catch
+			{
+				// Font sizing is best-effort; keep default TMP sizing on failure.
+			}
 			return root;
+		}
+
+		internal static RectTransform CreateBodyColumns(Transform bodyRoot, string name, float spacing = 12f)
+		{
+			RectTransform columns = CreateRect(bodyRoot, name);
+			Layout(columns.gameObject, minWidth: 0f, flexibleWidth: 1f, minHeight: 200f, flexibleHeight: 1f);
+			AddHorizontal(columns.gameObject, new RectOffset(), spacing, AlignUpperLeft, false, true, true, true);
+			return columns;
+		}
+
+		internal static RectTransform CreateFilterBar(Transform bodyRoot, string name, string allLabel,
+			List<KeyValuePair<string, string>> options, string selected, System.Action<string> onSelect, float availableWidth)
+		{
+			RectTransform bar = CreateRect(bodyRoot, name);
+			Layout(bar.gameObject, flexibleWidth: 1f, flexibleHeight: 0f);
+			AddVertical(bar.gameObject, new RectOffset(), 4f, AlignUpperCenter, true, false, true, true);
+			var items = new List<KeyValuePair<string, string>>();
+			items.Add(new KeyValuePair<string, string>(string.Empty, allLabel ?? "全部"));
+			if (options != null)
+			{
+				foreach (KeyValuePair<string, string> option in options)
+				{
+					if (!string.IsNullOrEmpty(option.Value))
+						items.Add(option);
+				}
+			}
+			float maxWidth = Mathf.Max(220f, availableWidth);
+			int index = 0;
+			while (index < items.Count)
+			{
+				RectTransform row = CreateRect(bar, name + "Row" + index);
+				Layout(row.gameObject, flexibleWidth: 1f, minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
+				AddHorizontal(row.gameObject, new RectOffset(), 4f, AlignMiddleLeft, false, false, true, true);
+				float rowWidth = 0f;
+				int added = 0;
+				while (index < items.Count)
+				{
+					KeyValuePair<string, string> item = items[index];
+					float width = Mathf.Min(maxWidth, Mathf.Max(44f, Mathf.Ceil(EstimateTextWidth(item.Value, 14f) + 18f)));
+					if (added > 0 && rowWidth + 4f + width > maxWidth)
+						break;
+					string value = item.Key;
+					bool isSelected = string.Equals(selected ?? string.Empty, value, StringComparison.Ordinal);
+					Button button = CreateButton(row, name + "Button" + index, item.Value, item.Value.Length == 0 ? allLabel : item.Value,
+						() => onSelect(value), isSelected, isSelected, TextAlignmentOptions.Midline, 14, 6f);
+					Layout(button.gameObject, minWidth: width, preferredWidth: width, flexibleWidth: 0f, minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
+					if (isSelected)
+						SetButtonGold(button);
+					rowWidth += (added > 0 ? 4f : 0f) + width;
+					added++;
+					index++;
+				}
+			}
+			return bar;
+		}
+
+		private static float EstimateTextWidth(string text, float fontSize)
+		{
+			float width = 0f;
+			if (string.IsNullOrEmpty(text))
+				return width;
+			foreach (char c in text)
+				width += c > 0x2E7F ? fontSize : fontSize * 0.58f;
+			return width;
 		}
 
 		internal static RectTransform CreateScrollView(Transform parent, string name, RectOffset padding, float spacing, out RectTransform content)
@@ -378,12 +485,12 @@ namespace OniPlus.UI
 			RectTransform pagination = CreateRect(parent, name);
 			Layout(pagination.gameObject, flexibleWidth: 1f, minHeight: 36f, preferredHeight: 36f, flexibleHeight: 0f);
 			AddHorizontal(pagination.gameObject, new RectOffset(), 8f, AlignMiddleCenter, false, false, true, true);
-			Button prev = CreateButton(pagination, name + "Prev", "上一页", "上一页", onPrev, false, false, TextAlignmentOptions.Midline, 13);
+			Button prev = CreateButton(pagination, name + "Prev", "上一页", "上一页", onPrev, false, false, TextAlignmentOptions.Midline, 14);
 			Layout(prev.gameObject, minWidth: 72f, preferredWidth: 78f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
 			prev.interactable = canPrev;
-			TextMeshProUGUI label = CreateText(pagination, name + "Label", pageText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis, 13);
+			TextMeshProUGUI label = CreateText(pagination, name + "Label", pageText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis, 14);
 			Layout(label.gameObject, minWidth: 80f, preferredWidth: 110f, flexibleWidth: 1f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
-			Button next = CreateButton(pagination, name + "Next", "下一页", "下一页", onNext, false, false, TextAlignmentOptions.Midline, 13);
+			Button next = CreateButton(pagination, name + "Next", "下一页", "下一页", onNext, false, false, TextAlignmentOptions.Midline, 14);
 			Layout(next.gameObject, minWidth: 72f, preferredWidth: 78f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
 			next.interactable = canNext;
 			return pagination;

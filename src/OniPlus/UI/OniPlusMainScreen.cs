@@ -19,6 +19,8 @@ namespace OniPlus.UI
 		public int Page;
 		public string SelectedArticleId = string.Empty;
 		public int ImageIndex;
+		public int ImageZoomIndex = UiComponents.DefaultImageZoomIndex;
+		public float BodyScroll = 1f;
 	}
 
 	internal sealed class BlueprintState
@@ -28,6 +30,10 @@ namespace OniPlus.UI
 		public string CategoryFilter = string.Empty;
 		public int Page;
 		public string SelectedBlueprintFile = string.Empty;
+		public string VisualMode = string.Empty;
+		public int GuideImageIndex;
+		public int VisualZoomIndex = UiComponents.DefaultImageZoomIndex;
+		public float DetailScroll = 1f;
 	}
 
 	internal struct MainLayoutTargets
@@ -74,6 +80,7 @@ namespace OniPlus.UI
 		private RectTransform layoutRightScroll;
 		private RectTransform layoutRightContent;
 		private RectTransform layoutFirstItem;
+		private ScrollRect activeDetailScroll;
 		private GameObject knowledgeInput;
 		private GameObject blueprintInput;
 		private bool previousCameraControlDisabled;
@@ -83,6 +90,8 @@ namespace OniPlus.UI
 		private string packError = string.Empty;
 		private SearchService searchService;
 		private FavoritesStore favorites;
+		private BlueprintGuideMatcher guideMatcher;
+		private SessionStateStore sessionStore;
 		private BlueprintModStatus modStatus;
 		private readonly List<BlueprintFileEntry> localBlueprints = new List<BlueprintFileEntry>();
 		private string scanError = string.Empty;
@@ -104,8 +113,10 @@ namespace OniPlus.UI
 		internal string PackError => packError;
 		internal string LastResultText => lastResult;
 		internal BlueprintModStatus ModStatus => modStatus;
+		internal BlueprintGuideMatcher GuideMatcher => guideMatcher;
 		internal float RightContentWidth { get; private set; } = 760f;
-
+		internal float AvailablePreviewWidth => Mathf.Clamp(RightContentWidth, 260f, 900f);
+		internal float WindowInnerWidth => Mathf.Max(300f, (rootRect != null ? rootRect.sizeDelta.x : WindowMaxWidth) - RootPadding * 2f);
 		internal float PreviewMaxWidth => Mathf.Clamp(RightContentWidth, 240f, 560f);
 
 		public override float GetSortKey()
@@ -179,6 +190,7 @@ namespace OniPlus.UI
 				{
 					Instance.ReloadAllData();
 					Instance.BuildContent(true);
+					OniPlusPinnedImageOverlay.BringToFront();
 					return;
 				}
 
@@ -205,6 +217,7 @@ namespace OniPlus.UI
 				UiComponents.AddVertical(root, new RectOffset((int)RootPadding, (int)RootPadding, (int)RootPadding, (int)RootPadding), RootSpacing,
 					UiComponents.AlignUpperCenter, true, false, true, true);
 				root.transform.SetAsLastSibling();
+				OniPlusPinnedImageOverlay.BringToFront();
 
 				OniPlusMainScreen screen = root.AddComponent<OniPlusMainScreen>();
 				Instance = screen;
@@ -258,13 +271,17 @@ namespace OniPlus.UI
 			{
 				pack = ContentPackLoader.Current;
 				searchService = new SearchService(pack);
+				guideMatcher = new BlueprintGuideMatcher(pack);
 			}
 			else
 			{
 				pack = null;
 				searchService = null;
+				guideMatcher = null;
 			}
 			favorites = FavoritesStore.Load();
+			sessionStore = SessionStateStore.Load();
+			ApplySessionStateToUi();
 		}
 
 		internal void RetryContentPack()
@@ -275,11 +292,13 @@ namespace OniPlus.UI
 			{
 				pack = ContentPackLoader.Current;
 				searchService = new SearchService(pack);
+				guideMatcher = new BlueprintGuideMatcher(pack);
 			}
 			else
 			{
 				pack = null;
 				searchService = null;
+				guideMatcher = null;
 				knowledgeState.ChapterFilter = string.Empty;
 				blueprintState.CategoryFilter = string.Empty;
 			}
@@ -317,6 +336,7 @@ namespace OniPlus.UI
 			layoutRightScroll = null;
 			layoutRightContent = null;
 			layoutFirstItem = null;
+			activeDetailScroll = null;
 			if (transform == null)
 				return;
 			for (int i = transform.childCount - 1; i >= 0; i--)
@@ -340,6 +360,8 @@ namespace OniPlus.UI
 					modStatus = BlueprintModDetector.Detect();
 				if (favorites == null)
 					favorites = FavoritesStore.Load();
+				if (activeTab == Tab.Knowledge)
+					BlueprintSchematicRenderer.ClearCache();
 
 				BuildHeader(transform);
 				RectTransform toolbar = BuildToolbarShell(transform);
@@ -350,11 +372,12 @@ namespace OniPlus.UI
 				if (activeTab == Tab.Knowledge)
 					new KnowledgeTabView(this, pack, searchService, knowledgeState, favorites).Build(toolbar, knowledgeBody);
 				else
-					new BlueprintTabView(this, pack, searchService, blueprintState, favorites, localBlueprints, scanError, modStatus).Build(toolbar, blueprintBody);
+					new BlueprintTabView(this, pack, searchService, blueprintState, favorites, localBlueprints, scanError, modStatus, guideMatcher).Build(toolbar, blueprintBody);
 
 				knowledgeBody.gameObject.SetActive(activeTab == Tab.Knowledge);
 				blueprintBody.gameObject.SetActive(activeTab == Tab.Blueprints);
 				UiComponents.FinalizeLayout(rootRect, layoutLeftContent, layoutRightContent);
+				ApplySavedScrollToLive();
 				if (logLayoutCheck)
 					LogLayoutCheck();
 			}
@@ -370,26 +393,27 @@ namespace OniPlus.UI
 			UiComponents.Layout(header.gameObject, flexibleWidth: 1f, minHeight: UiComponents.HeaderHeight, preferredHeight: UiComponents.HeaderHeight, flexibleHeight: 0f);
 			UiComponents.AddHorizontal(header.gameObject, new RectOffset(), 8f, UiComponents.AlignMiddleLeft, false, false, true, true);
 
-			TextMeshProUGUI title = UiComponents.CreateLabel(header, "Title", "OniPlus · 知识与蓝图中心", PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 17);
-			UiComponents.Layout(title.gameObject, minWidth: 120f, flexibleWidth: 1f, minHeight: 36f, preferredHeight: 36f, flexibleHeight: 0f);
+			TextMeshProUGUI title = UiComponents.CreateLabel(header, "Title", "OniPlus · 知识与蓝图中心", PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 22);
+			title.fontStyle = FontStyles.Bold;
+			UiComponents.Layout(title.gameObject, minWidth: 120f, flexibleWidth: 1f, minHeight: 40f, preferredHeight: 40f, flexibleHeight: 0f);
 
 			int articleCount = pack != null ? pack.Articles.Count : 0;
 			int blueprintCount = Math.Max(localBlueprints.Count, pack != null ? pack.Blueprints.Count : 0);
 			bool knowledgeActive = activeTab == Tab.Knowledge;
 			Button knowledgeTab = UiComponents.CreateButton(header, "KnowledgeTabButton", "知识库 (" + articleCount + ")", "切换到知识库页签",
-				() => SwitchTab(Tab.Knowledge), knowledgeActive, knowledgeActive, TextAlignmentOptions.Midline, 14);
+				() => SwitchTab(Tab.Knowledge), knowledgeActive, knowledgeActive, TextAlignmentOptions.Midline, 16);
 			UiComponents.Layout(knowledgeTab.gameObject, minWidth: 110f, preferredWidth: 124f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 
 			bool blueprintActive = activeTab == Tab.Blueprints;
 			Button blueprintTab = UiComponents.CreateButton(header, "BlueprintTabButton", "蓝图中心 (" + blueprintCount + ")", "切换到蓝图中心页签",
-				() => SwitchTab(Tab.Blueprints), blueprintActive, blueprintActive, TextAlignmentOptions.Midline, 14);
+				() => SwitchTab(Tab.Blueprints), blueprintActive, blueprintActive, TextAlignmentOptions.Midline, 16);
 			UiComponents.Layout(blueprintTab.gameObject, minWidth: 120f, preferredWidth: 136f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 
 			bool expandedOk = modStatus != null && modStatus.ExpandedAssemblyLoaded && !modStatus.VersionMismatch;
 			RectTransform badge = UiComponents.CreateBadge(header, "ExpandedBadge", BuildExpandedBadge(modStatus), expandedOk);
 			UiComponents.Layout(badge.gameObject, minWidth: 142f, preferredWidth: 154f, flexibleWidth: 0f, minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
 
-			Button close = UiComponents.CreateButton(header, "ClosePanel", "×", "关闭面板（ESC）", CloseScreen, false, false, TextAlignmentOptions.Midline, 18);
+			Button close = UiComponents.CreateButton(header, "ClosePanel", "×", "关闭面板（ESC）", CloseScreen, false, false, TextAlignmentOptions.Midline, 20);
 			UiComponents.Layout(close.gameObject, minWidth: 42f, preferredWidth: 44f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 			return header;
 		}
@@ -417,7 +441,7 @@ namespace OniPlus.UI
 		{
 			RectTransform body = UiComponents.CreateRect(parent, name);
 			UiComponents.Layout(body.gameObject, flexibleWidth: 1f, minHeight: UiComponents.BodyMinHeight, preferredHeight: UiComponents.BodyMinHeight, flexibleHeight: 1f);
-			UiComponents.AddHorizontal(body.gameObject, new RectOffset(), BodySpacing, UiComponents.AlignUpperLeft, false, true, true, true);
+			UiComponents.AddVertical(body.gameObject, new RectOffset(), 6f, UiComponents.AlignUpperCenter, true, false, true, true);
 			body.gameObject.SetActive(active);
 			return body;
 		}
@@ -431,7 +455,7 @@ namespace OniPlus.UI
 				: "内容包：未配置（知识库不可用，蓝图中心正常）";
 			string recent = string.IsNullOrEmpty(lastResult) ? "就绪" : lastResult;
 			string footerText = packStatus + " · 最近操作：" + recent;
-			TextMeshProUGUI label = UiComponents.CreateLabel(footer, "FooterText", footerText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 12, new Color(0.82f, 0.90f, 0.94f, 1f));
+			TextMeshProUGUI label = UiComponents.CreateLabel(footer, "FooterText", footerText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 14, new Color(0.82f, 0.90f, 0.94f, 1f));
 			UiComponents.Stretch(label.rectTransform, 2f, 1f, 2f, 1f);
 			UiComponents.AddTooltip(footer.gameObject, footerText);
 		}
@@ -464,18 +488,23 @@ namespace OniPlus.UI
 		{
 			if (activeTab == tab)
 				return;
+			CaptureCurrentScroll();
 			activeTab = tab;
 			BlurSearchInputs();
 			Debug.Log("[OniPlus] 切换页签：" + (activeTab == Tab.Knowledge ? "知识库" : "蓝图中心"));
-			RebuildContent(true);
+			RebuildContent(true, false);
 		}
 
-		private void RebuildContent(bool logLayoutCheck = false)
+		private void RebuildContent(bool logLayoutCheck = false, bool preserveScroll = true)
 		{
 			try
 			{
 				if (IsActive())
+				{
+					if (preserveScroll)
+						CaptureCurrentScroll();
 					BuildContent(logLayoutCheck);
+				}
 			}
 			catch (Exception ex)
 			{
@@ -515,7 +544,10 @@ namespace OniPlus.UI
 						CameraController.Instance.DisableUserCameraControl = previousCameraControlDisabled;
 					if (UnityEngine.EventSystems.EventSystem.current != null)
 						UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(null);
+					CaptureCurrentScroll();
+					SaveSessionState();
 					ImageCache.Clear();
+					BlueprintSchematicRenderer.ClearCache();
 					if (Instance == this)
 						Instance = null;
 					OniPlusHudButton.RefreshActiveState();
@@ -543,7 +575,10 @@ namespace OniPlus.UI
 				else
 				{
 					deactivated = true;
+					CaptureCurrentScroll();
+					SaveSessionState();
 					ImageCache.Clear();
+					BlueprintSchematicRenderer.ClearCache();
 					if (Instance == this)
 						Instance = null;
 					OniPlusHudButton.RefreshActiveState();
@@ -560,7 +595,10 @@ namespace OniPlus.UI
 						CameraController.Instance.DisableUserCameraControl = previousCameraControlDisabled;
 					if (KScreenManager.Instance != null)
 						KScreenManager.Instance.PopScreen(this);
+					CaptureCurrentScroll();
+					SaveSessionState();
 					ImageCache.Clear();
+					BlueprintSchematicRenderer.ClearCache();
 				}
 				catch
 				{

@@ -3,6 +3,7 @@ using System.IO;
 using System.Reflection;
 using HarmonyLib;
 using KMod;
+using OniPlus.Blueprints;
 using OniPlus.Content;
 using OniPlus.UI;
 using PeterHan.PLib.Actions;
@@ -124,6 +125,8 @@ namespace OniPlus.Platform
 			try
 			{
 				OniPlusHudButton.DestroyInstance();
+				OniPlusPinnedImageOverlay.DestroyInstance();
+				BlueprintSchematicRenderer.ClearCache();
 			}
 			catch (Exception ex)
 			{

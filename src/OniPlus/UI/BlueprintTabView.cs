@@ -37,16 +37,11 @@ namespace OniPlus.UI
 		private readonly List<BlueprintFileEntry> localBlueprints;
 		private readonly string scanError;
 		private readonly BlueprintModStatus modStatus;
+		private readonly BlueprintGuideMatcher guideMatcher;
 
-		internal BlueprintTabView(
-			OniPlusMainScreen host,
-			ContentPack pack,
-			SearchService search,
-			BlueprintState state,
-			FavoritesStore favorites,
-			List<BlueprintFileEntry> localBlueprints,
-			string scanError,
-			BlueprintModStatus modStatus)
+		internal BlueprintTabView(OniPlusMainScreen host, ContentPack pack, SearchService search, BlueprintState state,
+			FavoritesStore favorites, List<BlueprintFileEntry> localBlueprints, string scanError, BlueprintModStatus modStatus,
+			BlueprintGuideMatcher guideMatcher)
 		{
 			this.host = host;
 			this.pack = pack;
@@ -56,20 +51,27 @@ namespace OniPlus.UI
 			this.localBlueprints = localBlueprints ?? new List<BlueprintFileEntry>();
 			this.scanError = scanError ?? string.Empty;
 			this.modStatus = modStatus;
+			this.guideMatcher = guideMatcher;
 		}
 
 		internal void Build(Transform toolbarRoot, RectTransform bodyRoot)
 		{
 			List<BlueprintRow> rows = BuildRows(localBlueprints, pack);
+			if (!string.IsNullOrEmpty(state.CategoryFilter))
+			{
+				bool valid = false;
+				foreach (BlueprintRow row in rows)
+				{
+					if (row.Tags.Contains(state.CategoryFilter)) { valid = true; break; }
+				}
+				if (!valid)
+					state.CategoryFilter = string.Empty;
+			}
 			List<BlueprintRow> results = FilterRows(rows);
 			int totalPages = Math.Max(1, (results.Count + PageSize - 1) / PageSize);
-			if (state.Page < 0)
-				state.Page = 0;
-			if (state.Page >= totalPages)
-				state.Page = totalPages - 1;
+			state.Page = Math.Max(0, Math.Min(state.Page, totalPages - 1));
 			int start = state.Page * PageSize;
 			int end = Math.Min(results.Count, start + PageSize);
-
 			BlueprintRow selected = FindSelected(results);
 			if (selected == null)
 			{
@@ -79,9 +81,8 @@ namespace OniPlus.UI
 				state.SelectedBlueprintFile = first != null ? first.FileName : string.Empty;
 				selected = first;
 			}
-
 			BuildToolbar(toolbarRoot, results.Count);
-			BuildBody(bodyRoot, results, selected, totalPages, start, end);
+			BuildBody(bodyRoot, rows, results, selected, totalPages, start, end);
 		}
 
 		private void BuildToolbar(Transform toolbarRoot, int resultCount)
@@ -95,41 +96,65 @@ namespace OniPlus.UI
 					state.Query = text ?? string.Empty;
 					host.SubmitBlueprintSearch();
 				},
-				host.OnSearchFocusGained,
-				host.OnSearchFocusLost);
+				host.OnSearchFocusGained, host.OnSearchFocusLost);
 
-			Button searchButton = UiComponents.CreateButton(toolbarRoot, "BlueprintSearchButton", "搜索", "执行蓝图搜索（回车同效）", host.SubmitBlueprintSearch, false, false, TextAlignmentOptions.Midline, 13);
-			UiComponents.Layout(searchButton.gameObject, minWidth: 60f, preferredWidth: 64f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
-
-			Button clearButton = UiComponents.CreateButton(toolbarRoot, "BlueprintClearButton", "清空", "清空关键词", host.ClearBlueprintSearch, false, false, TextAlignmentOptions.Midline, 13);
-			UiComponents.Layout(clearButton.gameObject, minWidth: 60f, preferredWidth: 64f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
-
+			Button searchButton = UiComponents.CreateButton(toolbarRoot, "BlueprintSearchButton", "搜索", "执行蓝图搜索（回车同效）", host.SubmitBlueprintSearch, false, false, TextAlignmentOptions.Midline, 15);
+			UiComponents.Layout(searchButton.gameObject, minWidth: 62f, preferredWidth: 68f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+			Button clearButton = UiComponents.CreateButton(toolbarRoot, "BlueprintClearButton", "清空", "清空关键词", host.ClearBlueprintSearch, false, false, TextAlignmentOptions.Midline, 15);
+			UiComponents.Layout(clearButton.gameObject, minWidth: 62f, preferredWidth: 68f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 			Button favoriteButton = UiComponents.CreateButton(toolbarRoot, "BlueprintFavoriteFilter", state.OnlyFavorites ? "仅看收藏：开" : "仅看收藏：关", "切换仅显示收藏蓝图",
-				host.ToggleBlueprintFavorites, state.OnlyFavorites, state.OnlyFavorites, TextAlignmentOptions.Midline, 13);
-			UiComponents.Layout(favoriteButton.gameObject, minWidth: 108f, preferredWidth: 120f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
-
-			string categoryLabel = string.IsNullOrEmpty(state.CategoryFilter) ? "全部" : UiText.Truncate(state.CategoryFilter, 14);
-			Button categoryButton = UiComponents.CreateButton(toolbarRoot, "BlueprintCategoryFilter", "分类：" + categoryLabel, "循环切换蓝图分类标签筛选",
-				host.CycleBlueprintCategory, !string.IsNullOrEmpty(state.CategoryFilter), !string.IsNullOrEmpty(state.CategoryFilter), TextAlignmentOptions.Midline, 13);
-			UiComponents.Layout(categoryButton.gameObject, minWidth: 140f, preferredWidth: 160f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
-
-			TextMeshProUGUI hitCount = UiComponents.CreateText(toolbarRoot, "BlueprintHitCount", "命中 " + resultCount + " 张", PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineRight, false, TextOverflowModes.Ellipsis, 13);
-			UiComponents.Layout(hitCount.gameObject, minWidth: 80f, preferredWidth: 96f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+				host.ToggleBlueprintFavorites, state.OnlyFavorites, state.OnlyFavorites, TextAlignmentOptions.Midline, 15);
+			UiComponents.Layout(favoriteButton.gameObject, minWidth: 120f, preferredWidth: 136f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+			TextMeshProUGUI hitCount = UiComponents.CreateText(toolbarRoot, "BlueprintHitCount", "命中 " + resultCount + " 张", PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineRight, false, TextOverflowModes.Ellipsis, 15);
+			UiComponents.Layout(hitCount.gameObject, minWidth: 90f, preferredWidth: 110f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 		}
 
-		private void BuildBody(RectTransform bodyRoot, List<BlueprintRow> results, BlueprintRow selected, int totalPages, int start, int end)
+		private List<KeyValuePair<string, string>> BuildCategoryOptions(List<BlueprintRow> allRows)
 		{
-			RectTransform left = UiComponents.CreateLeftColumn(bodyRoot, "BlueprintLeft");
+			var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+			foreach (BlueprintRow row in allRows)
+			{
+				foreach (string tag in row.Tags)
+				{
+					if (string.IsNullOrEmpty(tag)) continue;
+					counts.TryGetValue(tag, out int count);
+					counts[tag] = count + 1;
+				}
+			}
+			var sorted = new List<KeyValuePair<string, int>>(counts);
+			sorted.Sort((left, right) =>
+			{
+				int c = right.Value.CompareTo(left.Value);
+				return c != 0 ? c : string.CompareOrdinal(left.Key, right.Key);
+			});
+			var options = new List<KeyValuePair<string, string>>();
+			bool matched = string.IsNullOrEmpty(state.CategoryFilter);
+			foreach (KeyValuePair<string, int> pair in sorted)
+			{
+				if (string.Equals(pair.Key, state.CategoryFilter, StringComparison.Ordinal))
+					matched = true;
+				options.Add(new KeyValuePair<string, string>(pair.Key, pair.Key));
+			}
+			if (!matched)
+				state.CategoryFilter = string.Empty;
+			return options;
+		}
+
+		private void BuildBody(RectTransform bodyRoot, List<BlueprintRow> allRows, List<BlueprintRow> results, BlueprintRow selected, int totalPages, int start, int end)
+		{
+			UiComponents.CreateFilterBar(bodyRoot, "BlueprintCategoryBar", "全部", BuildCategoryOptions(allRows), state.CategoryFilter,
+				category => host.SetBlueprintCategory(category), host.WindowInnerWidth);
+			RectTransform columns = UiComponents.CreateBodyColumns(bodyRoot, "BlueprintColumns", 12f);
+			RectTransform left = UiComponents.CreateLeftColumn(columns, "BlueprintLeft");
 			RectTransform leftScroll = UiComponents.CreateScrollView(left, "BlueprintListScroll", new RectOffset(6, 6, 6, 6), 4f, out RectTransform listContent);
 			UiComponents.Layout(leftScroll.gameObject, flexibleWidth: 1f, flexibleHeight: 1f, minHeight: 120f);
-			UiComponents.AddSectionBar(listContent, "BlueprintListHeader", "蓝图列表 · 实时扫描 " + localBlueprints.Count + " 张 · 命中 " + results.Count + " 张", 28f);
-
+			UiComponents.AddSectionBar(listContent, "BlueprintListHeader", "蓝图列表 · 实时扫描 " + localBlueprints.Count + " 张 · 命中 " + results.Count + " 张", 30f);
 			RectTransform firstItem = null;
 			if (results.Count == 0)
 			{
-				string empty = localBlueprints.Count == 0 && !string.IsNullOrEmpty(scanError) ? scanError : "没有匹配的蓝图，请调整关键词、收藏或分类筛选。";
-				TextMeshProUGUI emptyLabel = UiComponents.CreateWrappedLabel(listContent, "BlueprintEmpty", empty, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.TopLeft, 13, UiComponents.SubTextColor);
-				UiComponents.Layout(emptyLabel.gameObject, flexibleWidth: 1f, minHeight: 36f, flexibleHeight: 0f);
+				string empty = localBlueprints.Count == 0 && !string.IsNullOrEmpty(scanError) ? scanError : "没有匹配的蓝图，请调整关键词、收藏或分类按钮。";
+				TextMeshProUGUI emptyLabel = UiComponents.CreateWrappedLabel(listContent, "BlueprintEmpty", empty, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.TopLeft, 15, UiComponents.SubTextColor);
+				UiComponents.Layout(emptyLabel.gameObject, flexibleWidth: 1f, minHeight: 38f, flexibleHeight: 0f);
 			}
 			else
 			{
@@ -139,24 +164,38 @@ namespace OniPlus.UI
 					string fileName = row.FileName;
 					bool isSelected = selected != null && string.Equals(selected.FileName, fileName, StringComparison.OrdinalIgnoreCase);
 					string favoriteMark = favorites.IsBlueprintFavorite(fileName) ? "★ " : "  ";
-					string text = (isSelected ? "▶ " : "  ") + favoriteMark + UiText.Truncate(row.DisplayName, 20) + " · 建筑 " + row.BuildingCount;
+					string text = (isSelected ? "▶ " : "  ") + favoriteMark + UiText.Truncate(row.DisplayName, 22) + " · 建筑 " + row.BuildingCount;
 					Button item = UiComponents.CreateButton(listContent, "Blueprint_" + i, text, row.DisplayName + " / " + fileName, () => host.SelectBlueprint(fileName),
-						isSelected, isSelected, TextAlignmentOptions.MidlineLeft, 13, 8f);
-					UiComponents.Layout(item.gameObject, flexibleWidth: 1f, minHeight: 36f, preferredHeight: 38f, flexibleHeight: 0f);
+						isSelected, isSelected, TextAlignmentOptions.MidlineLeft, 16, 8f);
+					UiComponents.Layout(item.gameObject, flexibleWidth: 1f, minHeight: 42f, preferredHeight: 44f, flexibleHeight: 0f);
 					if (firstItem == null)
 						firstItem = (RectTransform)item.transform;
 				}
 			}
-
 			UiComponents.CreatePaginationBar(left, "BlueprintPagination", "第 " + (state.Page + 1) + " / " + totalPages + " 页",
 				() => host.ChangeBlueprintPage(-1), () => host.ChangeBlueprintPage(1), state.Page > 0, state.Page + 1 < totalPages);
 
-			RectTransform right = UiComponents.CreateRightColumn(bodyRoot, "BlueprintRight");
+			RectTransform right = UiComponents.CreateRightColumn(columns, "BlueprintRight");
 			BuildDetailHeader(right, selected);
+			BlueprintGuideResult guide = new BlueprintGuideResult();
+			BlueprintLayoutData layoutData = null;
+			Texture2D schematicTexture = null;
+			if (selected != null)
+			{
+				BlueprintRecord record = selected.Index ?? new BlueprintRecord { Name = selected.DisplayName, File = selected.FileName, Tags = new List<string>(selected.Tags) };
+				if (guideMatcher != null)
+					guide = guideMatcher.Match(record);
+				layoutData = BlueprintSchematicRenderer.GetOrRender(selected.Local != null ? selected.Local.FilePath : string.Empty, selected.DisplayName, out schematicTexture);
+			}
+			else
+			{
+				BlueprintSchematicRenderer.ClearCache();
+			}
+			new BlueprintVisualPanel(host, pack, state, guide, layoutData, schematicTexture).Build(right);
 			RectTransform rightScroll = UiComponents.CreateScrollView(right, "BlueprintDetailScroll", new RectOffset(10, 10, 10, 10), 8f, out RectTransform detailContent);
-			UiComponents.Layout(rightScroll.gameObject, flexibleWidth: 1f, flexibleHeight: 1f, minHeight: 120f);
-			BuildDetailContent(detailContent, selected);
-
+			UiComponents.Layout(rightScroll.gameObject, flexibleWidth: 1f, flexibleHeight: 1f, minHeight: 100f);
+			host.SetActiveDetailScroll(rightScroll.GetComponent<ScrollRect>());
+			new BlueprintDetailView(host, selected, guide, layoutData, guideMatcher).Build(detailContent);
 			host.SetLayoutTargets(new MainLayoutTargets
 			{
 				LeftScroll = leftScroll,
@@ -172,86 +211,38 @@ namespace OniPlus.UI
 			RectTransform header = UiComponents.CreateRect(right, "BlueprintDetailHeader");
 			UiComponents.Layout(header.gameObject, flexibleWidth: 1f, minHeight: 48f, preferredHeight: 48f, flexibleHeight: 0f);
 			UiComponents.AddHorizontal(header.gameObject, new RectOffset(), 4f, UiComponents.AlignMiddleLeft, false, false, true, true);
-
 			RectTransform titleGroup = UiComponents.CreateRect(header, "BlueprintDetailTitleGroup");
-			UiComponents.Layout(titleGroup.gameObject, minWidth: 40f, flexibleWidth: 1f, minHeight: 48f, preferredHeight: 48f, flexibleHeight: 1f);
+			UiComponents.Layout(titleGroup.gameObject, minWidth: 0f, flexibleWidth: 1f, minHeight: 48f, preferredHeight: 48f, flexibleHeight: 1f);
 			UiComponents.AddVertical(titleGroup.gameObject, new RectOffset(), 0f, UiComponents.AlignMiddleLeft, true, false, true, true);
-
 			string titleText = selected != null ? selected.DisplayName : "未选择蓝图";
 			string subText = selected != null
 				? "版本 " + (selected.Version >= 0 ? "v" + selected.Version : "未知") + " · 建筑 " + selected.BuildingCount + " 条 · 设置 " + selected.SettingsCount + " 项"
 				: "请从左侧列表选择一张蓝图";
-			TextMeshProUGUI title = UiComponents.CreateLabel(titleGroup, "BlueprintDetailTitle", titleText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 15);
-			UiComponents.Layout(title.gameObject, flexibleWidth: 1f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
-			TextMeshProUGUI sub = UiComponents.CreateLabel(titleGroup, "BlueprintDetailSub", subText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 11, UiComponents.SubTextColor);
+			TextMeshProUGUI title = UiComponents.CreateLabel(titleGroup, "BlueprintDetailTitle", titleText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 20);
+			title.fontStyle = FontStyles.Bold;
+			UiComponents.Layout(title.gameObject, flexibleWidth: 1f, minHeight: 26f, preferredHeight: 26f, flexibleHeight: 0f);
+			TextMeshProUGUI sub = UiComponents.CreateLabel(titleGroup, "BlueprintDetailSub", subText, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 14, UiComponents.SubTextColor);
 			UiComponents.Layout(sub.gameObject, flexibleWidth: 1f, minHeight: 20f, preferredHeight: 20f, flexibleHeight: 0f);
 
 			string fileName = selected != null ? selected.FileName : string.Empty;
 			BlueprintFileEntry local = selected != null ? selected.Local : null;
 			string displayName = selected != null ? selected.DisplayName : string.Empty;
 			bool favorite = selected != null && favorites.IsBlueprintFavorite(fileName);
-
 			Button favoriteButton = UiComponents.CreateButton(header, "BlueprintFavorite", favorite ? "[取消收藏]" : "[收藏蓝图]", "收藏/取消收藏该蓝图（持久化到本地模组数据目录）",
-				() =>
-				{
-					if (!string.IsNullOrEmpty(fileName))
-						host.ToggleBlueprintFavorite(fileName);
-				}, favorite, favorite, TextAlignmentOptions.Midline, 12, 4f);
-			UiComponents.Layout(favoriteButton.gameObject, minWidth: 80f, preferredWidth: 84f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+				() => { if (!string.IsNullOrEmpty(fileName)) host.ToggleBlueprintFavorite(fileName); }, favorite, favorite, TextAlignmentOptions.Midline, 14, 3f);
+			UiComponents.Layout(favoriteButton.gameObject, minWidth: 88f, preferredWidth: 92f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 			favoriteButton.interactable = selected != null;
-
 			Button probeA = UiComponents.CreateButton(header, "BlueprintProbeA", "[一键放置（直连）]", "探针 A：关闭面板后由 Expanded 加载选中蓝图并直接交给 UseBlueprintTool，再受控关闭其选择窗。",
-				() => host.RequestProbe(false, local, displayName), false, false, TextAlignmentOptions.Midline, 12, 4f);
-			UiComponents.Layout(probeA.gameObject, minWidth: 118f, preferredWidth: 132f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+				() => host.RequestProbe(false, local, displayName), false, false, TextAlignmentOptions.Midline, 14, 3f);
+			UiComponents.Layout(probeA.gameObject, minWidth: 136f, preferredWidth: 148f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 			probeA.interactable = selected != null;
-
 			Button probeB = UiComponents.CreateButton(header, "BlueprintProbeB", "[选择窗放置（兜底）]", "探针 B：复制选中蓝图到受管目录，重载预选后由你在 Expanded 选择窗点击一次进入放置。",
-				() => host.RequestProbe(true, local, displayName), true, false, TextAlignmentOptions.Midline, 12, 4f);
-			UiComponents.Layout(probeB.gameObject, minWidth: 132f, preferredWidth: 144f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+				() => host.RequestProbe(true, local, displayName), true, false, TextAlignmentOptions.Midline, 14, 3f);
+			UiComponents.Layout(probeB.gameObject, minWidth: 150f, preferredWidth: 164f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 			probeB.interactable = selected != null;
-
 			Button snapshot = UiComponents.CreateButton(header, "BlueprintSnapshot", "[写入诊断日志]", "把运行环境、反射符号、本机蓝图、内容包加载统计与最近结果写入 Player.log（前缀 [OniPlus]）",
-				host.WriteSnapshot, false, false, TextAlignmentOptions.Midline, 12, 4f);
-			UiComponents.Layout(snapshot.gameObject, minWidth: 102f, preferredWidth: 110f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
-		}
-
-		private void BuildDetailContent(Transform detail, BlueprintRow selected)
-		{
-			if (selected == null)
-			{
-				UiComponents.AddParagraphBlock(detail, "BlueprintNoSelection", "请在左侧选择一张蓝图，或调整搜索条件。", 13, UiComponents.SubTextColor);
-				return;
-			}
-			BlueprintFileEntry local = selected.Local;
-			BlueprintRecord index = selected.Index;
-			BlueprintModStatus status = host.ModStatus ?? BlueprintModDetector.Detect();
-			UiComponents.AddSectionBar(detail, "BlueprintDetailSection", "蓝图详情", 28f);
-			UiComponents.AddParagraphBlock(detail, "BlueprintName", selected.DisplayName, 15);
-			UiComponents.AddParagraphBlock(detail, "BlueprintFile", "文件名：" + selected.FileName, 13);
-			string versionText = selected.Version >= 0 ? "v" + selected.Version : "未知";
-			UiComponents.AddParagraphBlock(detail, "BlueprintCounts", "版本 " + versionText + " · 建筑 " + selected.BuildingCount + " 条 · 设置 " + selected.SettingsCount + " 项", 13);
-			if (local == null)
-				UiComponents.AddParagraphBlock(detail, "BlueprintLocalState", "本机文件状态：本机未找到该 .blueprint（仅内容包索引，放置探针不可用）", 13, UiComponents.SubTextColor);
-			else if (!local.Valid)
-				UiComponents.AddParagraphBlock(detail, "BlueprintLocalState", "本机文件状态：无效（" + local.Error + "）", 13, UiComponents.SubTextColor);
-			else
-				UiComponents.AddParagraphBlock(detail, "BlueprintLocalState", "本机文件状态：有效 · " + local.FilePath, 12, UiComponents.SubTextColor);
-
-			if (index != null)
-			{
-				UiComponents.AddParagraphBlock(detail, "BlueprintDistinct", "去重建筑种类：" + index.DistinctPrefabCount + " · 标签：" + (selected.TagsText.Length == 0 ? "未分类" : selected.TagsText), 13);
-				UiComponents.AddParagraphBlock(detail, "BlueprintTopPrefabs", "主要建筑 prefabId Top：" + selected.TopPrefabsSummary, 13);
-			}
-			else
-			{
-				UiComponents.AddParagraphBlock(detail, "BlueprintNoIndex", "内容包未加载或无此蓝图索引：仅显示本机实时扫描结果（prefabId Top 与标签不可用）。", 13, UiComponents.SubTextColor);
-			}
-
-			UiComponents.AddSectionBar(detail, "ProbeStatusSection", "运行环境与探针状态", 28f);
-			UiComponents.AddParagraphBlock(detail, "BlueprintExpandedStatus", "Blueprints Expanded：" + status.Summary, 13);
-			UiComponents.AddParagraphBlock(detail, "BlueprintConflictStatus", "冲突状态：" + status.ConflictSummary, 13);
-			UiComponents.AddParagraphBlock(detail, "BlueprintBaseline", "基线版本：" + BlueprintModDetector.ExpectedExpandedVersion + " · 探针复用 P0.5 已验证入口（探针 A 直连 / 探针 B 选择窗兜底）。", 12, UiComponents.SubTextColor);
-			UiComponents.AddParagraphBlock(detail, "BlueprintLastResult", "最近结果：" + host.LastResultText, 13, UiComponents.SubTextColor);
+				host.WriteSnapshot, false, false, TextAlignmentOptions.Midline, 14, 3f);
+			UiComponents.Layout(snapshot.gameObject, minWidth: 112f, preferredWidth: 120f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 		}
 
 		private List<BlueprintRow> FilterRows(List<BlueprintRow> rows)
@@ -274,25 +265,18 @@ namespace OniPlus.UI
 				{
 					if (row.Index != null || !used.Add(row.FileName))
 						continue;
-					if (state.OnlyFavorites && !favorites.IsBlueprintFavorite(row.FileName))
-						continue;
-					if (!string.IsNullOrEmpty(state.CategoryFilter))
-						continue;
-					if (normalized.Length > 0 && !RowMatches(row, normalized))
-						continue;
+					if (state.OnlyFavorites && !favorites.IsBlueprintFavorite(row.FileName)) continue;
+					if (!string.IsNullOrEmpty(state.CategoryFilter)) continue;
+					if (normalized.Length > 0 && !RowMatches(row, normalized)) continue;
 					result.Add(row);
 				}
 				return result;
 			}
-
 			foreach (BlueprintRow row in rows)
 			{
-				if (state.OnlyFavorites && !favorites.IsBlueprintFavorite(row.FileName))
-					continue;
-				if (!string.IsNullOrEmpty(state.CategoryFilter) && !row.Tags.Contains(state.CategoryFilter))
-					continue;
-				if (normalized.Length > 0 && !RowMatches(row, normalized))
-					continue;
+				if (state.OnlyFavorites && !favorites.IsBlueprintFavorite(row.FileName)) continue;
+				if (!string.IsNullOrEmpty(state.CategoryFilter) && !row.Tags.Contains(state.CategoryFilter)) continue;
+				if (normalized.Length > 0 && !RowMatches(row, normalized)) continue;
 				result.Add(row);
 			}
 			return result;
@@ -300,13 +284,9 @@ namespace OniPlus.UI
 
 		private static bool RowMatches(BlueprintRow row, string normalized)
 		{
-			if (Contains(row.DisplayName, normalized) || Contains(row.FileName, normalized))
-				return true;
+			if (Contains(row.DisplayName, normalized) || Contains(row.FileName, normalized)) return true;
 			foreach (string tag in row.Tags)
-			{
-				if (Contains(tag, normalized))
-					return true;
-			}
+				if (Contains(tag, normalized)) return true;
 			return Contains(row.PrefabSearchText, normalized);
 		}
 
@@ -317,13 +297,9 @@ namespace OniPlus.UI
 
 		private BlueprintRow FindSelected(List<BlueprintRow> results)
 		{
-			if (string.IsNullOrEmpty(state.SelectedBlueprintFile))
-				return null;
+			if (string.IsNullOrEmpty(state.SelectedBlueprintFile)) return null;
 			for (int i = 0; i < results.Count; i++)
-			{
-				if (string.Equals(results[i].FileName, state.SelectedBlueprintFile, StringComparison.OrdinalIgnoreCase))
-					return results[i];
-			}
+				if (string.Equals(results[i].FileName, state.SelectedBlueprintFile, StringComparison.OrdinalIgnoreCase)) return results[i];
 			return null;
 		}
 
@@ -335,34 +311,22 @@ namespace OniPlus.UI
 			{
 				foreach (BlueprintFileEntry entry in localEntries)
 				{
-					if (entry == null || string.IsNullOrEmpty(entry.FileName))
-						continue;
+					if (entry == null || string.IsNullOrEmpty(entry.FileName)) continue;
 					BlueprintRecord index = null;
-					if (pack != null)
-						pack.BlueprintsByFile.TryGetValue(entry.FileName, out index);
+					if (pack != null) pack.BlueprintsByFile.TryGetValue(entry.FileName, out index);
 					rows.Add(CreateRow(entry.FileName, index, entry));
 					localFiles.Add(entry.FileName);
 				}
 			}
 			if (pack != null)
-			{
 				foreach (BlueprintRecord record in pack.Blueprints)
-				{
-					if (!localFiles.Contains(record.File))
-						rows.Add(CreateRow(record.File, record, null));
-				}
-			}
+					if (!localFiles.Contains(record.File)) rows.Add(CreateRow(record.File, record, null));
 			return rows;
 		}
 
 		private static BlueprintRow CreateRow(string fileName, BlueprintRecord index, BlueprintFileEntry local)
 		{
-			var row = new BlueprintRow
-			{
-				FileName = fileName,
-				Local = local,
-				Index = index
-			};
+			var row = new BlueprintRow { FileName = fileName, Local = local, Index = index };
 			if (index != null)
 			{
 				row.Tags.AddRange(index.Tags);
@@ -373,27 +337,21 @@ namespace OniPlus.UI
 				for (int i = 0; i < index.TopPrefabs.Count; i++)
 				{
 					BlueprintPrefabCount prefab = index.TopPrefabs[i];
-					if (prefabAll.Length > 0)
-						prefabAll.Append(' ');
+					if (prefabAll.Length > 0) prefabAll.Append(' ');
 					prefabAll.Append(prefab.PrefabId);
 					if (i < limit)
 					{
-						if (top.Length > 0)
-							top.Append(" · ");
+						if (top.Length > 0) top.Append(" · ");
 						top.Append(prefab.PrefabId).Append('×').Append(prefab.Count);
 					}
 				}
-				if (index.TopPrefabs.Count > limit)
-					top.Append(" 等");
+				if (index.TopPrefabs.Count > limit) top.Append(" 等");
 				row.TopPrefabsSummary = top.Length > 0 ? top.ToString() : "（无）";
 				row.PrefabSearchText = prefabAll.ToString();
 			}
-			if (index != null && !string.IsNullOrEmpty(index.Name))
-				row.DisplayName = index.Name;
-			else if (local != null && !string.IsNullOrEmpty(local.FriendlyName))
-				row.DisplayName = local.FriendlyName;
-			else
-				row.DisplayName = System.IO.Path.GetFileNameWithoutExtension(fileName);
+			if (index != null && !string.IsNullOrEmpty(index.Name)) row.DisplayName = index.Name;
+			else if (local != null && !string.IsNullOrEmpty(local.FriendlyName)) row.DisplayName = local.FriendlyName;
+			else row.DisplayName = System.IO.Path.GetFileNameWithoutExtension(fileName);
 			return row;
 		}
 	}
