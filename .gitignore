@@ -16,3 +16,8 @@ Directory.Build.props
 local-refs/
 content-private/
 data-private/
+local-data/
+
+# Python bytecode (local tooling)
+__pycache__/
+*.pyc
