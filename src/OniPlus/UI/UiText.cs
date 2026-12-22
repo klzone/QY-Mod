@@ -136,5 +136,58 @@ namespace OniPlus.UI
 				chunks.Add(string.Empty);
 			return chunks;
 		}
+
+		/// <summary>
+		/// Splits text into natural paragraph chunks no longer than maxChars so each
+		/// TextMeshProUGUI mesh stays far below the 65k vertex limit. Lines are not
+		/// pre-wrapped here; TMP word wrapping handles wrapping inside each block.
+		/// </summary>
+		internal static List<string> SplitParagraphChunks(string text, int maxChars)
+		{
+			var chunks = new List<string>();
+			string normalized = string.IsNullOrEmpty(text) ? string.Empty : text.Replace("\r", string.Empty);
+			if (normalized.Length == 0)
+			{
+				chunks.Add(string.Empty);
+				return chunks;
+			}
+			if (maxChars < 1)
+				maxChars = 1500;
+			string[] paragraphs = normalized.Split(new[] { "\n\n" }, StringSplitOptions.None);
+			var current = new StringBuilder();
+			foreach (string paragraph in paragraphs)
+			{
+				if (paragraph.Length > maxChars)
+				{
+					if (current.Length > 0)
+					{
+						chunks.Add(current.ToString());
+						current.Clear();
+					}
+					int offset = 0;
+					while (offset < paragraph.Length)
+					{
+						int length = Math.Min(maxChars, paragraph.Length - offset);
+						chunks.Add(paragraph.Substring(offset, length));
+						offset += length;
+					}
+					continue;
+				}
+				int extra = paragraph.Length + (current.Length > 0 ? 2 : 0);
+				if (current.Length > 0 && current.Length + extra > maxChars)
+				{
+					chunks.Add(current.ToString());
+					current.Clear();
+				}
+				if (current.Length > 0)
+					current.Append("\n\n");
+				current.Append(paragraph);
+			}
+			if (current.Length > 0)
+				chunks.Add(current.ToString());
+			if (chunks.Count == 0)
+				chunks.Add(string.Empty);
+			return chunks;
+		}
 	}
 }

@@ -170,6 +170,7 @@ namespace OniPlus.UI
 		internal void SubmitBlueprintSearch()
 		{
 			SyncBlueprintQueryFromInput();
+			blueprintState.Page = 0;
 			BlurSearchInputs();
 			RebuildContent();
 		}
@@ -177,6 +178,7 @@ namespace OniPlus.UI
 		internal void ClearBlueprintSearch()
 		{
 			blueprintState.Query = string.Empty;
+			blueprintState.Page = 0;
 			BlurSearchInputs();
 			RebuildContent();
 		}
@@ -185,6 +187,7 @@ namespace OniPlus.UI
 		{
 			SyncBlueprintQueryFromInput();
 			blueprintState.OnlyFavorites = !blueprintState.OnlyFavorites;
+			blueprintState.Page = 0;
 			BlurSearchInputs();
 			RebuildContent();
 		}
@@ -194,6 +197,15 @@ namespace OniPlus.UI
 			SyncBlueprintQueryFromInput();
 			List<string> options = searchService != null ? searchService.GetBlueprintCategories() : null;
 			blueprintState.CategoryFilter = NextFilter(blueprintState.CategoryFilter, options);
+			blueprintState.Page = 0;
+			BlurSearchInputs();
+			RebuildContent();
+		}
+
+		internal void ChangeBlueprintPage(int delta)
+		{
+			SyncBlueprintQueryFromInput();
+			blueprintState.Page = Math.Max(0, blueprintState.Page + delta);
 			BlurSearchInputs();
 			RebuildContent();
 		}
