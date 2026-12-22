@@ -11,7 +11,8 @@
 | 可信底座与不保证边界 | `docs/TRUST_BOUNDARY.md` |
 | 构建、ILRepack 与本地路径配置 | `src/OniPlus/OniPlus.csproj`、`src/OniPlus/ILRepack.targets`、`Directory.Build.props.example` |
 | Mod 入口、热键与 `PlayerController.OnKeyDown` | `src/OniPlus/Platform/OniPlusMod.cs` |
-| KScreen 面板、输入恢复与协程 | `src/OniPlus/UI/OniPlusPrototypeScreen.cs` |
+| KScreen 面板、输入恢复与协程 | `src/OniPlus/UI/OniPlusMainScreen.cs`、`src/OniPlus/UI/OniPlusMainScreen.Actions.cs`、`src/OniPlus/Platform/InputFocusGuard.cs` |
+| 内容包加载、检索、收藏与图片缓存 | `src/OniPlus/Content/ContentPackLocator.cs`、`ContentPackLoader.cs`、`SearchService.cs`、`FavoritesStore.cs`、`ImageCache.cs` |
 | Blueprints Expanded 反射与探针 | `src/OniPlus/Blueprints/BlueprintsExpandedAdapter.cs`、`src/OniPlus/Blueprints/BlueprintModDetector.cs` |
 | 蓝图只读扫描与 v3 校验 | `src/OniPlus/Blueprints/BlueprintFileProbe.cs` |
 | 背景、风险与阶段计划 | `docs/P0-technical-feasibility.md`（只查相关小节） |

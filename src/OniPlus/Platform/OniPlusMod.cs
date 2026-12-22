@@ -1,7 +1,10 @@
 using System;
+using System.IO;
 using System.Reflection;
 using HarmonyLib;
 using KMod;
+using OniPlus.Blueprints;
+using OniPlus.Content;
 using OniPlus.UI;
 using PeterHan.PLib.Actions;
 using PeterHan.PLib.Core;
@@ -22,12 +25,26 @@ namespace OniPlus.Platform
 			PUtil.InitLibrary();
 			try
 			{
+				string installDir = null;
+				string assemblyPath = Assembly.GetExecutingAssembly().Location;
+				if (!string.IsNullOrEmpty(assemblyPath))
+					installDir = Path.GetDirectoryName(assemblyPath);
+				if (string.IsNullOrEmpty(installDir))
+					installDir = !string.IsNullOrEmpty(path) ? path : (mod != null ? mod.ContentPath : null);
+				ContentPackLocator.SetModInstallDir(installDir);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] 记录 ModInstallDir 失败: " + ex.Message);
+			}
+			try
+			{
 				PActionManager actionManager = new PActionManager();
 				TogglePanelAction = actionManager.CreateAction(
 					"OniPlus.togglePrototypePanel",
-					new LocString("OniPlus 原型面板"),
+					new LocString("OniPlus 知识与蓝图中心"),
 					new PKeyBinding(KKeyCode.O, Modifier.Alt));
-				Debug.Log("[OniPlus] 已注册 PLib 快捷键 OniPlus.togglePrototypePanel（默认 Alt+O）。");
+				Debug.Log("[OniPlus] 已注册 PLib 快捷键 OniPlus.togglePrototypePanel（默认 Alt+O，知识与蓝图中心）。");
 			}
 			catch (Exception ex)
 			{
@@ -36,7 +53,7 @@ namespace OniPlus.Platform
 			try
 			{
 				harmony.PatchAll(Assembly.GetExecutingAssembly());
-				Debug.Log("[OniPlus] P0.5 prototype loaded (panel hotkey Alt+O).");
+				Debug.Log("[OniPlus] P2 loaded (Knowledge + Blueprint Center, panel hotkey Alt+O).");
 			}
 			catch (Exception ex)
 			{
@@ -59,12 +76,14 @@ namespace OniPlus.Platform
 			{
 				if (Game.Instance == null || e == null || e.Consumed)
 					return true;
+				if (InputFocusGuard.IsTextEditing())
+					return true;
 				PAction action = OniPlusMod.TogglePanelAction;
 				if (action == null)
 					return true;
 				if (e.TryConsume(action.GetKAction()))
 				{
-					OniPlusPrototypeScreen.Toggle();
+					OniPlusMainScreen.Toggle();
 					return false;
 				}
 			}
@@ -73,6 +92,46 @@ namespace OniPlus.Platform
 				Debug.LogError("[OniPlus] 面板快捷键处理异常: " + ex);
 			}
 			return true;
+		}
+	}
+
+	/// <summary>
+	/// Creates the HUD entry icon only for an active colony Game. The button is parented to
+	/// GameScreenManager.ssOverlayCanvas and is destroyed together with the colony Game.
+	/// </summary>
+	[HarmonyPatch(typeof(Game), "OnSpawn")]
+	internal static class GameOnSpawnPatch
+	{
+		[HarmonyPostfix]
+		private static void Postfix()
+		{
+			try
+			{
+				OniPlusHudButton.EnsureCreated();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogError("[OniPlus] 殖民地 HUD 入口初始化异常: " + ex);
+			}
+		}
+	}
+
+	[HarmonyPatch(typeof(Game), "OnCleanUp")]
+	internal static class GameOnCleanUpPatch
+	{
+		[HarmonyPrefix]
+		private static void Prefix()
+		{
+			try
+			{
+				OniPlusHudButton.DestroyInstance();
+				OniPlusPinnedImageOverlay.DestroyInstance();
+				BlueprintSchematicRenderer.ClearCache();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] 清理殖民地 HUD 入口异常: " + ex.Message);
+			}
 		}
 	}
 }
