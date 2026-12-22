@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Reflection;
 using HarmonyLib;
 using KMod;
+using OniPlus.Content;
 using OniPlus.UI;
 using PeterHan.PLib.Actions;
 using PeterHan.PLib.Core;
@@ -22,12 +24,26 @@ namespace OniPlus.Platform
 			PUtil.InitLibrary();
 			try
 			{
+				string installDir = null;
+				string assemblyPath = Assembly.GetExecutingAssembly().Location;
+				if (!string.IsNullOrEmpty(assemblyPath))
+					installDir = Path.GetDirectoryName(assemblyPath);
+				if (string.IsNullOrEmpty(installDir))
+					installDir = !string.IsNullOrEmpty(path) ? path : (mod != null ? mod.ContentPath : null);
+				ContentPackLocator.SetModInstallDir(installDir);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] 记录 ModInstallDir 失败: " + ex.Message);
+			}
+			try
+			{
 				PActionManager actionManager = new PActionManager();
 				TogglePanelAction = actionManager.CreateAction(
 					"OniPlus.togglePrototypePanel",
-					new LocString("OniPlus 原型面板"),
+					new LocString("OniPlus 知识与蓝图中心"),
 					new PKeyBinding(KKeyCode.O, Modifier.Alt));
-				Debug.Log("[OniPlus] 已注册 PLib 快捷键 OniPlus.togglePrototypePanel（默认 Alt+O）。");
+				Debug.Log("[OniPlus] 已注册 PLib 快捷键 OniPlus.togglePrototypePanel（默认 Alt+O，知识与蓝图中心）。");
 			}
 			catch (Exception ex)
 			{
@@ -36,7 +52,7 @@ namespace OniPlus.Platform
 			try
 			{
 				harmony.PatchAll(Assembly.GetExecutingAssembly());
-				Debug.Log("[OniPlus] P0.5 prototype loaded (panel hotkey Alt+O).");
+				Debug.Log("[OniPlus] P2 loaded (Knowledge + Blueprint Center, panel hotkey Alt+O).");
 			}
 			catch (Exception ex)
 			{
@@ -59,12 +75,14 @@ namespace OniPlus.Platform
 			{
 				if (Game.Instance == null || e == null || e.Consumed)
 					return true;
+				if (InputFocusGuard.IsTextEditing())
+					return true;
 				PAction action = OniPlusMod.TogglePanelAction;
 				if (action == null)
 					return true;
 				if (e.TryConsume(action.GetKAction()))
 				{
-					OniPlusPrototypeScreen.Toggle();
+					OniPlusMainScreen.Toggle();
 					return false;
 				}
 			}
