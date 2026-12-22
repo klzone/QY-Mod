@@ -77,7 +77,8 @@ namespace OniPlus.Blueprints
 				return null;
 			int gridW = data.Width;
 			int gridH = data.Height;
-			int cell = Mathf.Clamp(Mathf.FloorToInt(520f / Mathf.Max(gridW, gridH)), 16, 36);
+			// Higher base density keeps cell edges crisp when zoomed to 400% (Point sampling).
+			int cell = Mathf.Clamp(Mathf.FloorToInt(900f / Mathf.Max(gridW, gridH)), 22, 52);
 			int texW = Mathf.Max(220, Margin * 2 + gridW * cell);
 			int gridY0 = Margin + LegendHeight;
 			int texH = gridY0 + gridH * cell + Margin;

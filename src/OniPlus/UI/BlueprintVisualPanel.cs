@@ -126,7 +126,46 @@ namespace OniPlus.UI
 		private void BuildVisualBox(Transform panel, bool showGuide, bool hasGuide)
 		{
 			float zoom = UiComponents.ImageZoomFactor(state.VisualZoomIndex);
-			float boxHeight = Mathf.Clamp(180f * zoom, 120f, 260f);
+			const float boxHeight = 200f;
+			float viewportWidth = host.BlueprintVisualWidth;
+			float baseMaxW = Mathf.Min(560f, viewportWidth);
+
+			if (showGuide && guide.Images.Count > 0)
+			{
+				GuideImageRef imageRef = guide.Images[Mathf.Clamp(state.GuideImageIndex, 0, guide.Images.Count - 1)];
+				string title = imageRef.Article != null ? imageRef.Article.Title : "攻略图示";
+				string alt = imageRef.Image != null && !string.IsNullOrEmpty(imageRef.Image.Alt) ? imageRef.Image.Alt : title;
+				string tooltip = title + " · " + alt + (zoom > 1f ? " · 可双轴拖动/滚轮查看放大细节" : string.Empty);
+				if (pack != null && imageRef.Image != null)
+				{
+					Texture2D texture = ImageCache.Get(pack, imageRef.Image.Asset, out ImageLoadStatus status, out string message);
+					if (texture != null && status == ImageLoadStatus.Ok)
+					{
+						UiComponents.CreateZoomableImageView(panel, "VisualZoomScroll", texture, viewportWidth, boxHeight, zoom, baseMaxW, boxHeight, tooltip);
+						return;
+					}
+					AddPlaceholder(panel, boxHeight, "[攻略图片无法显示] " + message);
+				}
+				else
+				{
+					AddPlaceholder(panel, boxHeight, "攻略图片不可用。");
+				}
+				return;
+			}
+
+			if (schematicTexture != null)
+			{
+				UiComponents.CreateZoomableImageView(panel, "VisualZoomScroll", schematicTexture, viewportWidth, boxHeight, zoom, baseMaxW, boxHeight,
+					"蓝图结构简图" + (zoom > 1f ? " · 可双轴拖动/滚轮查看放大细节" : string.Empty));
+				return;
+			}
+			string error = layoutData != null && !string.IsNullOrEmpty(layoutData.Error) ? layoutData.Error : "暂无可显示的结构简图。";
+			if (!hasGuide)
+				error = "暂未匹配到带图攻略，且 " + error;
+			AddPlaceholder(panel, boxHeight, error);
+		}
+		private static void AddPlaceholder(Transform panel, float boxHeight, string text)
+		{
 			RectTransform box = UiComponents.CreateRect(panel, "VisualBox");
 			UiComponents.Layout(box.gameObject, flexibleWidth: 1f, minHeight: boxHeight, preferredHeight: boxHeight, flexibleHeight: 0f);
 			Image background = box.gameObject.AddComponent<Image>();
@@ -134,60 +173,6 @@ namespace OniPlus.UI
 			background.type = Image.Type.Sliced;
 			background.color = new Color(0.03f, 0.05f, 0.07f, 0.88f);
 			background.raycastTarget = false;
-
-			if (showGuide && guide.Images.Count > 0)
-			{
-				GuideImageRef imageRef = guide.Images[Mathf.Clamp(state.GuideImageIndex, 0, guide.Images.Count - 1)];
-				string title = imageRef.Article != null ? imageRef.Article.Title : "攻略图示";
-				string alt = imageRef.Image != null && !string.IsNullOrEmpty(imageRef.Image.Alt) ? imageRef.Image.Alt : title;
-				UiComponents.AddTooltip(box.gameObject, title + " · " + alt);
-				if (pack != null && imageRef.Image != null)
-				{
-					Texture2D texture = ImageCache.Get(pack, imageRef.Image.Asset, out ImageLoadStatus status, out string message);
-					if (texture != null && status == ImageLoadStatus.Ok)
-					{
-						float maxW = Mathf.Min(host.AvailablePreviewWidth, 560f * zoom);
-						UiComponents.FitPreview(texture, maxW, Mathf.Max(60f, boxHeight - 8f), out float width, out float height);
-						AddCenteredRawImage(box, texture, width, height);
-						return;
-					}
-					AddPlaceholder(box, "[攻略图片无法显示] " + message);
-				}
-				else
-				{
-					AddPlaceholder(box, "攻略图片不可用。");
-				}
-				return;
-			}
-
-			if (schematicTexture != null)
-			{
-				UiComponents.FitPreview(schematicTexture, host.AvailablePreviewWidth, Mathf.Max(60f, boxHeight - 6f), out float width, out float height);
-				AddCenteredRawImage(box, schematicTexture, width, height);
-				return;
-			}
-			string error = layoutData != null && !string.IsNullOrEmpty(layoutData.Error) ? layoutData.Error : "暂无可显示的结构简图。";
-			if (!hasGuide)
-				error = "暂未匹配到带图攻略，且 " + error;
-			AddPlaceholder(box, error);
-		}
-
-		private static void AddCenteredRawImage(Transform box, Texture2D texture, float width, float height)
-		{
-			RectTransform rawRect = UiComponents.CreateRect(box, "VisualRawImage");
-			rawRect.anchorMin = new Vector2(0.5f, 0.5f);
-			rawRect.anchorMax = new Vector2(0.5f, 0.5f);
-			rawRect.pivot = new Vector2(0.5f, 0.5f);
-			rawRect.anchoredPosition = Vector2.zero;
-			rawRect.sizeDelta = new Vector2(width, height);
-			RawImage raw = rawRect.gameObject.AddComponent<RawImage>();
-			raw.texture = texture;
-			raw.color = Color.white;
-			raw.raycastTarget = false;
-		}
-
-		private static void AddPlaceholder(Transform box, string text)
-		{
 			TextMeshProUGUI placeholder = UiComponents.CreateWrappedLabel(box, "VisualPlaceholder", text, PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Center, 15, UiComponents.SubTextColor);
 			UiComponents.Stretch(placeholder.rectTransform, 12f, 10f, 12f, 10f);
 		}

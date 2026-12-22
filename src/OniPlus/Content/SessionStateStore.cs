@@ -17,12 +17,14 @@ namespace OniPlus.Content
 		public int KnowledgePage;
 		public int KnowledgeImageIndex;
 		public float KnowledgeBodyScroll = 1f;
+		public float KnowledgeImageZoom = 1f;
 		public string BlueprintSelectedFile = string.Empty;
 		public string BlueprintCategoryFilter = string.Empty;
 		public string BlueprintQuery = string.Empty;
 		public bool BlueprintOnlyFavorites;
 		public int BlueprintPage;
 		public float BlueprintDetailScroll = 1f;
+		public float BlueprintVisualZoom = 1f;
 	}
 
 	/// <summary>
@@ -95,6 +97,7 @@ namespace OniPlus.Content
 					data.KnowledgePage = Math.Max(0, GetInt(knowledge, "page", 0));
 					data.KnowledgeImageIndex = Math.Max(0, GetInt(knowledge, "image_index", 0));
 					data.KnowledgeBodyScroll = Clamp01(GetFloat(knowledge, "body_scroll", 1f));
+					data.KnowledgeImageZoom = ClampZoom(GetFloat(knowledge, "image_zoom", 1f));
 				}
 				JObject blueprint = root["blueprint"] as JObject;
 				if (blueprint != null)
@@ -105,6 +108,7 @@ namespace OniPlus.Content
 					data.BlueprintOnlyFavorites = GetBool(blueprint, "only_favorites");
 					data.BlueprintPage = Math.Max(0, GetInt(blueprint, "page", 0));
 					data.BlueprintDetailScroll = Clamp01(GetFloat(blueprint, "detail_scroll", 1f));
+					data.BlueprintVisualZoom = ClampZoom(GetFloat(blueprint, "visual_zoom", 1f));
 				}
 			}
 			catch (Exception ex)
@@ -137,7 +141,8 @@ namespace OniPlus.Content
 							["only_favorites"] = Data.KnowledgeOnlyFavorites,
 							["page"] = Math.Max(0, Data.KnowledgePage),
 							["image_index"] = Math.Max(0, Data.KnowledgeImageIndex),
-							["body_scroll"] = Clamp01(Data.KnowledgeBodyScroll)
+							["body_scroll"] = Clamp01(Data.KnowledgeBodyScroll),
+							["image_zoom"] = ClampZoom(Data.KnowledgeImageZoom)
 						},
 						["blueprint"] = new JObject
 						{
@@ -146,7 +151,8 @@ namespace OniPlus.Content
 							["query"] = Data.BlueprintQuery ?? string.Empty,
 							["only_favorites"] = Data.BlueprintOnlyFavorites,
 							["page"] = Math.Max(0, Data.BlueprintPage),
-							["detail_scroll"] = Clamp01(Data.BlueprintDetailScroll)
+							["detail_scroll"] = Clamp01(Data.BlueprintDetailScroll),
+							["visual_zoom"] = ClampZoom(Data.BlueprintVisualZoom)
 						}
 					};
 					File.WriteAllText(filePath, root.ToString(Formatting.Indented), new UTF8Encoding(false));
@@ -207,6 +213,13 @@ namespace OniPlus.Content
 			if (value < 0f) return 0f;
 			if (value > 1f) return 1f;
 			return value;
+		}
+
+		private static float ClampZoom(float value)
+		{
+			if (float.IsNaN(value) || float.IsInfinity(value))
+				return 1f;
+			return Mathf.Clamp(value, 0.6f, 4f);
 		}
 	}
 }

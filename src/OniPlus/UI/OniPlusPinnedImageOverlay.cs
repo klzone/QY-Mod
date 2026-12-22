@@ -45,8 +45,9 @@ namespace OniPlus.UI
 	internal sealed class OniPlusPinnedImageOverlay : MonoBehaviour
 	{
 		private const float MinWidth = 260f;
-		private const float MaxWidth = 960f;
+		private const float MaxWidth = 1500f;
 		private const float DefaultWidth = 480f;
+		private const float ScreenFillFactor = 0.85f;
 		private const float TitleBarHeight = 34f;
 		private const float EdgeMargin = 8f;
 		private const float ZoomFactor = 1.2f;
@@ -252,11 +253,12 @@ namespace OniPlus.UI
 
 		private float MaximumWidthByScreen()
 		{
-			float maxHeight = Mathf.Max(160f, parentRect.rect.height - EdgeMargin * 2f - TitleBarHeight);
-			float byHeight = maxHeight * Mathf.Max(0.05f, aspect);
-			float maxWidth = Mathf.Min(MaxWidth, Mathf.Max(MinWidth, byHeight));
-			maxWidth = Mathf.Min(maxWidth, Mathf.Max(MinWidth, parentRect.rect.width - EdgeMargin * 2f));
-			return Mathf.Clamp(maxWidth, MinWidth, MaxWidth);
+			float screenW = Mathf.Max(MinWidth, parentRect.rect.width);
+			float screenH = Mathf.Max(MinWidth, parentRect.rect.height);
+			float maxByWidth = screenW * ScreenFillFactor;
+			float maxByHeight = Mathf.Max(80f, (screenH * ScreenFillFactor - TitleBarHeight) * Mathf.Max(0.05f, aspect));
+			float maxWidth = Mathf.Min(MaxWidth, Mathf.Min(maxByWidth, maxByHeight));
+			return Mathf.Clamp(maxWidth, 80f, MaxWidth);
 		}
 
 		private Vector2 ClampPosition(Vector2 position, float width, float height)

@@ -116,6 +116,7 @@ namespace OniPlus.UI
 		internal BlueprintGuideMatcher GuideMatcher => guideMatcher;
 		internal float RightContentWidth { get; private set; } = 760f;
 		internal float AvailablePreviewWidth => Mathf.Clamp(RightContentWidth, 260f, 900f);
+		internal float BlueprintVisualWidth => Mathf.Clamp(RightContentWidth + 20f, 300f, 940f);
 		internal float WindowInnerWidth => Mathf.Max(300f, (rootRect != null ? rootRect.sizeDelta.x : WindowMaxWidth) - RootPadding * 2f);
 		internal float PreviewMaxWidth => Mathf.Clamp(RightContentWidth, 240f, 560f);
 
@@ -322,8 +323,8 @@ namespace OniPlus.UI
 				rootRect.anchoredPosition = Vector2.zero;
 				rootRect.sizeDelta = new Vector2(width, height);
 			}
-			// Root padding (28) + left column (340) + body spacing (12) + right scroll padding/scrollbar allowance (28).
-			RightContentWidth = Mathf.Max(260f, width - 28f - UiComponents.LeftColumnPreferredWidth - BodySpacing - 28f);
+			// Root padding (28) + left column (340) + body spacing (12) + right scroll content padding (20).
+			RightContentWidth = Mathf.Max(260f, width - 28f - UiComponents.LeftColumnPreferredWidth - BodySpacing - 20f);
 		}
 
 		private void DestroyCurrentContent()

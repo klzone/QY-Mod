@@ -25,7 +25,9 @@ namespace OniPlus.UI
 		internal const float BodyMinHeight = 460f;
 		internal const float FooterHeight = 28f;
 		internal const int DefaultImageZoomIndex = 2;
-		internal static readonly float[] ImageZoomLevels = { 0.6f, 0.8f, 1f, 1.3f, 1.6f, 2f };
+		internal const float MinImageZoom = 0.6f;
+		internal const float MaxImageZoom = 4f;
+		internal static readonly float[] ImageZoomLevels = { 0.6f, 0.8f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 3.5f, 4f };
 		internal const int AlignUpperLeft = 0;
 		internal const int AlignUpperCenter = 1;
 		internal const int AlignMiddleLeft = 3;
@@ -65,6 +67,23 @@ namespace OniPlus.UI
 		internal static string ImageZoomPercentText(int index)
 		{
 			return Mathf.RoundToInt(ImageZoomFactor(index) * 100f) + "%";
+		}
+
+		internal static int ImageZoomIndexForFactor(float factor)
+		{
+			float target = Mathf.Clamp(factor, MinImageZoom, MaxImageZoom);
+			int bestIndex = DefaultImageZoomIndex;
+			float bestDelta = float.MaxValue;
+			for (int i = 0; i < ImageZoomLevels.Length; i++)
+			{
+				float delta = Mathf.Abs(ImageZoomLevels[i] - target);
+				if (delta < bestDelta)
+				{
+					bestDelta = delta;
+					bestIndex = i;
+				}
+			}
+			return bestIndex;
 		}
 
 		internal static RectTransform CreateRect(Transform parent, string name)
@@ -512,6 +531,70 @@ namespace OniPlus.UI
 			}
 			width = Mathf.Max(1f, width);
 			height = Mathf.Max(1f, height);
+		}
+
+		/// <summary>
+		/// Fixed-size clipped viewport with a dual-axis ScrollRect. The image is scaled from
+		/// its 100% fitted size by zoom and centered in a content rect sized to at least the
+		/// viewport; zoomed-out images stay centered, zoomed-in images can pan both axes.
+		/// </summary>
+		internal static ScrollRect CreateZoomableImageView(Transform parent, string name, Texture2D texture, float viewportWidth,
+			float viewportHeight, float zoom, float baseMaxWidth, float baseMaxHeight, string tooltip)
+		{
+			float viewW = Mathf.Max(80f, viewportWidth);
+			float viewH = Mathf.Max(80f, viewportHeight);
+			RectTransform root = CreateRect(parent, name);
+			Layout(root.gameObject, minWidth: 0f, flexibleWidth: 1f, minHeight: viewH, preferredHeight: viewH, flexibleHeight: 0f);
+			Image background = root.gameObject.AddComponent<Image>();
+			background.sprite = PUITuning.Images.BoxBorder;
+			background.type = Image.Type.Sliced;
+			background.color = new Color(0.03f, 0.05f, 0.07f, 0.88f);
+			background.raycastTarget = true;
+
+			RectTransform viewport = CreateRect(root, "Viewport");
+			Stretch(viewport);
+			viewport.pivot = new Vector2(0.5f, 0.5f);
+			viewport.anchoredPosition = Vector2.zero;
+			viewport.gameObject.AddComponent<RectMask2D>();
+
+			FitPreview(texture, baseMaxWidth, baseMaxHeight, out float baseW, out float baseH);
+			float displayW = Mathf.Max(1f, baseW * zoom);
+			float displayH = Mathf.Max(1f, baseH * zoom);
+			float contentW = Mathf.Max(displayW, viewW);
+			float contentH = Mathf.Max(displayH, viewH);
+			RectTransform content = CreateRect(viewport, "Content");
+			content.anchorMin = new Vector2(0f, 1f);
+			content.anchorMax = new Vector2(0f, 1f);
+			content.pivot = new Vector2(0f, 1f);
+			content.sizeDelta = new Vector2(contentW, contentH);
+			content.anchoredPosition = new Vector2((viewW - contentW) * 0.5f, (contentH - viewH) * 0.5f);
+
+			RectTransform rawRect = CreateRect(content, "RawImage");
+			rawRect.anchorMin = rawRect.anchorMax = rawRect.pivot = new Vector2(0.5f, 0.5f);
+			rawRect.anchoredPosition = Vector2.zero;
+			rawRect.sizeDelta = new Vector2(displayW, displayH);
+			RawImage raw = rawRect.gameObject.AddComponent<RawImage>();
+			raw.texture = texture;
+			raw.color = Color.white;
+			raw.raycastTarget = true;
+
+			bool overflow = displayW > viewW + 0.5f || displayH > viewH + 0.5f;
+			ScrollRect scroll = null;
+			if (overflow)
+			{
+				scroll = root.gameObject.AddComponent<ScrollRect>();
+				scroll.horizontal = true;
+				scroll.vertical = true;
+				scroll.movementType = ScrollRect.MovementType.Clamped;
+				scroll.inertia = true;
+				scroll.decelerationRate = 0.1f;
+				scroll.scrollSensitivity = 28f;
+				scroll.viewport = viewport;
+				scroll.content = content;
+			}
+			if (!string.IsNullOrEmpty(tooltip))
+				AddTooltip(root.gameObject, tooltip);
+			return scroll;
 		}
 
 		internal static void ForceCanvasUpdate()

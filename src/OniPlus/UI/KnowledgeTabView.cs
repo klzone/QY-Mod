@@ -248,10 +248,10 @@ namespace OniPlus.UI
 			ArticleImageRef image = selected.Images[index];
 			string alt = image.Alt.Length == 0 ? "（无说明）" : image.Alt;
 			float zoom = UiComponents.ImageZoomFactor(state.ImageZoomIndex);
-			float boxHeight = Mathf.Max(120f, 260f * zoom);
+			const float boxHeight = 260f;
 
 			RectTransform section = UiComponents.CreateRect(readerContent, "ImageSection");
-			UiComponents.Layout(section.gameObject, flexibleWidth: 1f, minHeight: 40f + boxHeight, preferredHeight: 40f + boxHeight, flexibleHeight: 0f);
+			UiComponents.Layout(section.gameObject, flexibleWidth: 1f, minHeight: 300f, preferredHeight: 300f, flexibleHeight: 0f);
 			UiComponents.AddVertical(section.gameObject, new RectOffset(), 6f, UiComponents.AlignUpperCenter, true, false, true, true);
 			RectTransform bar = UiComponents.CreateRect(section, "ImageBar");
 			UiComponents.Layout(bar.gameObject, flexibleWidth: 1f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
@@ -273,25 +273,23 @@ namespace OniPlus.UI
 			UiComponents.Layout(pin.gameObject, minWidth: 100f, preferredWidth: 112f, flexibleWidth: 0f, minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
 			UiComponents.SetButtonGold(pin);
 
-			RectTransform preview = UiComponents.CreateRect(section, "ImagePreviewBox");
-			UiComponents.Layout(preview.gameObject, flexibleWidth: 1f, minHeight: boxHeight, preferredHeight: boxHeight, flexibleHeight: 0f);
-			UiComponents.AddTooltip(preview.gameObject, alt);
 			Texture2D texture = ImageCache.Get(pack, image.Asset, out ImageLoadStatus status, out string message);
 			if (texture != null && status == ImageLoadStatus.Ok)
 			{
-				float maxW = Mathf.Min(host.AvailablePreviewWidth, 560f * zoom);
-				UiComponents.FitPreview(texture, maxW, Mathf.Max(60f, boxHeight - 4f), out float width, out float height);
-				RectTransform rawRect = UiComponents.CreateRect(preview, "PreviewImage");
-				rawRect.anchorMin = rawRect.anchorMax = rawRect.pivot = new Vector2(0.5f, 0.5f);
-				rawRect.anchoredPosition = Vector2.zero;
-				rawRect.sizeDelta = new Vector2(width, height);
-				RawImage raw = rawRect.gameObject.AddComponent<RawImage>();
-				raw.texture = texture;
-				raw.color = Color.white;
-				raw.raycastTarget = false;
+				float baseMaxW = Mathf.Min(560f, host.AvailablePreviewWidth);
+				UiComponents.CreateZoomableImageView(section, "ImagePreviewZoom", texture, host.AvailablePreviewWidth, boxHeight, zoom, baseMaxW, boxHeight,
+					alt + (zoom > 1f ? " · 已启用双轴滚动，可拖动或滚轮查看细节" : string.Empty));
 			}
 			else
 			{
+				RectTransform preview = UiComponents.CreateRect(section, "ImagePreviewBox");
+				UiComponents.Layout(preview.gameObject, flexibleWidth: 1f, minHeight: boxHeight, preferredHeight: boxHeight, flexibleHeight: 0f);
+				Image background = preview.gameObject.AddComponent<Image>();
+				background.sprite = PUITuning.Images.BoxBorder;
+				background.type = Image.Type.Sliced;
+				background.color = new Color(0.03f, 0.05f, 0.07f, 0.88f);
+				background.raycastTarget = false;
+				UiComponents.AddTooltip(preview.gameObject, alt);
 				TextMeshProUGUI placeholder = UiComponents.CreateWrappedLabel(preview, "ImagePlaceholder",
 					"[图片无法显示] " + message + "（当前第 " + (index + 1) + "/" + count + " 张，已跳过加载，可按需切换其他图片）",
 					PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Center, 15, UiComponents.SubTextColor);
