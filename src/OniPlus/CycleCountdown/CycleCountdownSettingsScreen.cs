@@ -36,6 +36,7 @@ namespace OniPlus.CycleCountdown
 		private bool statusIsError;
 		private bool previousCameraControlDisabled;
 		private bool cleanedUp;
+		private bool isOpen;
 		private bool hudNotified;
 		private int lastDisplayCycle = 1;
 
@@ -62,7 +63,60 @@ namespace OniPlus.CycleCountdown
 		private Button prevTemplateButton;
 		private Button nextTemplateButton;
 
-		internal static bool IsOpen => Instance != null;
+		internal static bool IsOpen => IsRuntimeOpen(Instance);
+
+		private static bool IsRuntimeOpen(CycleCountdownSettingsScreen screen)
+		{
+			if (ReferenceEquals(screen, null) || screen == null)
+				return false;
+			try
+			{
+				bool activeInHierarchy = screen.gameObject != null && screen.gameObject.activeInHierarchy;
+				bool screenActive = screen.IsActive();
+				return CycleCountdownRuntimeSafety.IsScreenOpen(
+					true, screen.isOpen, screen.cleanedUp, activeInHierarchy, screenActive);
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		private static void ReleaseStaleInstance(CycleCountdownSettingsScreen screen)
+		{
+			if (ReferenceEquals(Instance, screen))
+				Instance = null;
+			if (ReferenceEquals(screen, null))
+				return;
+			try
+			{
+				screen.isOpen = false;
+				if (screen != null)
+					screen.CleanupInternal();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown settings stale cleanup warning: " + ex.Message);
+			}
+			try
+			{
+				if (screen != null)
+					screen.SafeDestroyGameObject();
+			}
+			catch
+			{
+				// Best-effort cleanup of a stale settings object.
+			}
+			try
+			{
+				if (screen != null)
+					screen.NotifyHudClosed(false);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown settings stale notify warning: " + ex.Message);
+			}
+		}
 
 		public override float GetSortKey()
 		{
@@ -79,7 +133,7 @@ namespace OniPlus.CycleCountdown
 			try
 			{
 				CycleCountdownSettingsScreen screen = Instance;
-				return screen != null && screen.AnyOwnInputFocused();
+				return screen != null && screen.isOpen && !screen.cleanedUp && screen.AnyOwnInputFocused();
 			}
 			catch
 			{
@@ -90,10 +144,18 @@ namespace OniPlus.CycleCountdown
 		internal static bool Open(CycleCountdownHud hud, CycleTaskStore store, CycleReminderPlanner planner)
 		{
 			GameObject root = null;
+			CycleCountdownSettingsScreen screen = null;
 			try
 			{
-				if (hud == null || store == null || Instance != null || Game.Instance == null)
+				if (hud == null || store == null || Game.Instance == null)
 					return false;
+				CycleCountdownSettingsScreen existing = Instance;
+				if (existing != null)
+				{
+					if (IsRuntimeOpen(existing))
+						return false;
+					ReleaseStaleInstance(existing);
+				}
 				GameScreenManager manager = GameScreenManager.Instance;
 				if (manager == null || manager.ssOverlayCanvas == null)
 					return false;
@@ -127,7 +189,7 @@ namespace OniPlus.CycleCountdown
 					UiComponents.AlignUpperCenter, true, false, true, true);
 				root.transform.SetAsLastSibling();
 
-				CycleCountdownSettingsScreen screen = root.AddComponent<CycleCountdownSettingsScreen>();
+				screen = root.AddComponent<CycleCountdownSettingsScreen>();
 				screen.hud = hud;
 				screen.store = store;
 				screen.planner = planner;
@@ -138,12 +200,20 @@ namespace OniPlus.CycleCountdown
 				screen.BuildContent();
 				Instance = screen;
 				screen.Activate();
+				screen.isOpen = true;
 				Debug.Log("[OniPlus] CycleCountdown settings opened. Config=" + store.FilePath);
 				return true;
 			}
 			catch (Exception ex)
 			{
 				Debug.LogError("[OniPlus] CycleCountdown settings open failed: " + ex);
+				if (ReferenceEquals(Instance, screen))
+					Instance = null;
+				if (screen != null)
+				{
+					screen.isOpen = false;
+					screen.cleanedUp = true;
+				}
 				if (root != null)
 				{
 					try { UnityEngine.Object.Destroy(root); } catch { }
@@ -209,6 +279,7 @@ namespace OniPlus.CycleCountdown
 
 		private void CleanupInternal()
 		{
+			isOpen = false;
 			if (cleanedUp)
 				return;
 			cleanedUp = true;
@@ -272,8 +343,7 @@ namespace OniPlus.CycleCountdown
 			hudNotified = true;
 			try
 			{
-				if (hud != null)
-					hud.NotifySettingsClosed(allowAutoDecision);
+					CycleCountdownHud.NotifySettingsClosedCurrent(allowAutoDecision, hud);
 			}
 			catch (Exception ex)
 			{
@@ -302,6 +372,7 @@ namespace OniPlus.CycleCountdown
 
 		private void CloseInternal(bool allowAutoDecision)
 		{
+			isOpen = false;
 			try
 			{
 				if (!cleanedUp)
@@ -319,6 +390,7 @@ namespace OniPlus.CycleCountdown
 			catch (Exception ex)
 			{
 				Debug.LogWarning("[OniPlus] CycleCountdown settings close warning: " + ex.Message);
+				isOpen = false;
 				CleanupInternal();
 				try
 				{
@@ -525,12 +597,15 @@ namespace OniPlus.CycleCountdown
 
 		private void ToggleHud()
 		{
+			if (store == null || store.Config == null)
+				return;
 			bool nextVisible = !store.Config.HudVisible;
 			if (!store.SetHudVisible(nextVisible))
 			{
 				ShowError(StoreErrorOr("切换 HUD 显隐失败。"));
 				return;
 			}
+			CycleCountdownHud.RecoverAfterHudToggle(nextVisible);
 			ApplySuccess(nextVisible ? "顶部倒计时 HUD 已显示。" : "顶部倒计时 HUD 已隐藏；可在主面板「周期任务」重新打开设定。");
 		}
 

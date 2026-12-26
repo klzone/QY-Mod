@@ -20,6 +20,7 @@
     <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownHudLayout.cs" Link="Linked/CycleCountdownHudLayout.cs" />
     <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownHudPalette.cs" Link="Linked/CycleCountdownHudPalette.cs" />
     <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownPointerPolicy.cs" Link="Linked/CycleCountdownPointerPolicy.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownRuntimeSafety.cs" Link="Linked/CycleCountdownRuntimeSafety.cs" />
   </ItemGroup>
 
   <ItemGroup>

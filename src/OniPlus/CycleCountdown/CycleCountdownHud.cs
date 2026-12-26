@@ -30,7 +30,6 @@ namespace OniPlus.CycleCountdown
 		private RectTransform hudRootRect;
 		private Component hudCanvas;
 		private GraphicRaycaster hudRaycaster;
-		private bool hudCanvasSuppressed;
 		private RectTransform capsuleRect;
 		private Image capsuleImage;
 		private RectTransform dropdownRoot;
@@ -54,6 +53,8 @@ namespace OniPlus.CycleCountdown
 		private int newDaySubscription = -1;
 		private bool initialCheckDone;
 		private bool cleanedUp;
+		private bool initialized;
+		private CycleCountdownHudUpdateDriver driver;
 		private bool lastAppliedVisibility = true;
 		private bool reminderDeferredForMain;
 		private bool closedMainForSettings;
@@ -76,51 +77,123 @@ namespace OniPlus.CycleCountdown
 
 		internal static void EnsureCreated()
 		{
+			GameObject go = null;
+			GameObject driverGo = null;
+			CycleCountdownHudUpdateDriver createdDriver = null;
+			CycleCountdownHud created = null;
 			try
 			{
 				if (Game.Instance == null)
 					return;
-				if (Instance != null)
-					return;
+				CycleCountdownHud existing = Instance;
+				if (existing != null)
+				{
+					try { existing.EnsureRuntimeRoot(); }
+					catch (Exception ex) { Debug.LogWarning("[OniPlus] CycleCountdown HUD runtime root recovery warning: " + ex.Message); }
+					if (IsRuntimeUsable(existing))
+						return;
+					ReleaseStaleInstance(existing);
+				}
 				GameScreenManager manager = GameScreenManager.Instance;
 				if (manager == null || manager.ssOverlayCanvas == null)
 					return;
 				RectTransform canvas = manager.ssOverlayCanvas.GetComponent<RectTransform>();
 				if (canvas == null)
 					return;
-
-				GameObject go = null;
-				try
+				driverGo = new GameObject("OniPlusCycleCountdownHudDriver", typeof(RectTransform));
+				driverGo.transform.SetParent(manager.ssOverlayCanvas.transform, false);
+				createdDriver = driverGo.AddComponent<CycleCountdownHudUpdateDriver>();
+				go = new GameObject("OniPlusCycleCountdownHud", typeof(RectTransform));
+				int uiLayer = UiComponents.GetUiLayer();
+				if (uiLayer >= 0)
+					go.layer = uiLayer;
+				go.transform.SetParent(manager.ssOverlayCanvas.transform, false);
+				RectTransform hudRoot = go.GetComponent<RectTransform>();
+				hudRoot.localScale = Vector3.one;
+				hudRoot.anchorMin = Vector2.zero;
+				hudRoot.anchorMax = Vector2.one;
+				hudRoot.offsetMin = Vector2.zero;
+				hudRoot.offsetMax = Vector2.zero;
+				go.transform.SetAsLastSibling();
+				// GraphicRaycaster declares [RequireComponent(typeof(Canvas))]; adding it also
+				// adds the nested mesh Canvas without compiling against UnityEngine.UIModule.dll.
+				GraphicRaycaster raycaster = go.AddComponent<GraphicRaycaster>();
+				created = go.AddComponent<CycleCountdownHud>();
+				createdDriver.Owner = created;
+				created.Initialize(canvas, hudRoot, raycaster, createdDriver);
+				created.initialized = true;
+				Instance = created;
+			}
+			catch (Exception ex)
+			{
+				if (ReferenceEquals(Instance, created))
+					Instance = null;
+				if (created != null)
 				{
-					go = new GameObject("OniPlusCycleCountdownHud", typeof(RectTransform));
-					int uiLayer = UiComponents.GetUiLayer();
-					if (uiLayer >= 0)
-						go.layer = uiLayer;
-					go.transform.SetParent(manager.ssOverlayCanvas.transform, false);
-					RectTransform hudRoot = go.GetComponent<RectTransform>();
-					hudRoot.localScale = Vector3.one;
-					hudRoot.anchorMin = Vector2.zero;
-					hudRoot.anchorMax = Vector2.one;
-					hudRoot.offsetMin = Vector2.zero;
-					hudRoot.offsetMax = Vector2.zero;
-					go.transform.SetAsLastSibling();
-					// GraphicRaycaster declares [RequireComponent(typeof(Canvas))]; adding it also
-					// adds the nested mesh Canvas without compiling against UnityEngine.UIModule.dll.
-					GraphicRaycaster raycaster = go.AddComponent<GraphicRaycaster>();
-					CycleCountdownHud hud = go.AddComponent<CycleCountdownHud>();
-					Instance = hud;
-					hud.Initialize(canvas, hudRoot, raycaster);
+					created.initialized = false;
+					if (!created.cleanedUp)
+					{
+						created.cleanedUp = true;
+						try { created.CleanupInternal(); } catch { }
+					}
+					created.driver = null;
 				}
-				catch
+				if (createdDriver != null)
+					createdDriver.Owner = null;
+				if (driverGo != null)
 				{
-					if (go != null)
-						UnityEngine.Object.Destroy(go);
-					throw;
+					try { UnityEngine.Object.Destroy(driverGo); } catch { }
+				}
+				if (go != null)
+				{
+					try { UnityEngine.Object.Destroy(go); } catch { }
+				}
+				Debug.LogError("[OniPlus] CycleCountdown HUD creation failed: " + ex);
+			}
+		}
+
+		private static bool IsRuntimeUsable(CycleCountdownHud instance)
+		{
+			if (ReferenceEquals(instance, null) || instance == null)
+				return false;
+			return CycleCountdownRuntimeSafety.IsHudRuntimeUsable(
+				true,
+				instance.cleanedUp,
+				instance.initialized,
+				instance.hudRootRect != null && instance.hudRootRect.gameObject != null,
+				instance.capsuleRect != null && instance.capsuleRect.gameObject != null,
+				instance.hudCanvas != null,
+				instance.hudRaycaster != null,
+				instance.driver != null && instance.driver.gameObject != null);
+		}
+
+		private static void ReleaseStaleInstance(CycleCountdownHud instance)
+		{
+			if (ReferenceEquals(Instance, instance))
+				Instance = null;
+			if (ReferenceEquals(instance, null))
+				return;
+			try
+			{
+				instance.initialized = false;
+				if (instance != null && !instance.cleanedUp)
+				{
+					instance.cleanedUp = true;
+					instance.CleanupInternal();
 				}
 			}
 			catch (Exception ex)
 			{
-				Debug.LogError("[OniPlus] CycleCountdown HUD creation failed: " + ex);
+				Debug.LogWarning("[OniPlus] CycleCountdown HUD stale cleanup warning: " + ex.Message);
+			}
+			try
+			{
+				if (instance != null && instance.gameObject != null)
+					UnityEngine.Object.Destroy(instance.gameObject);
+			}
+			catch
+			{
+				// Best-effort cleanup of a stale HUD object.
 			}
 		}
 
@@ -133,6 +206,7 @@ namespace OniPlus.CycleCountdown
 				if (instance != null)
 				{
 					instance.cleanedUp = true;
+					instance.initialized = false;
 					try { CycleCountdownSettingsScreen.CloseForCleanup(); }
 					catch (Exception ex) { Debug.LogWarning("[OniPlus] CycleCountdown settings cleanup warning: " + ex.Message); }
 					try { CycleCountdownDecisionDialog.CloseForCleanup(); }
@@ -208,10 +282,14 @@ namespace OniPlus.CycleCountdown
 					return;
 				instance.ApplyModalCanvasSuppression(IsExplicitModalState());
 				if (!instance.reminderDeferredForMain)
+				{
+					instance.RecoverVisualState(true);
 					return;
+				}
 				instance.reminderDeferredForMain = false;
 				instance.RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
 				instance.EvaluateCycle(false);
+				instance.RecoverVisualState(true);
 			}
 			catch (Exception ex)
 			{
@@ -219,11 +297,44 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
-		private void Initialize(RectTransform canvas, RectTransform hudRoot, GraphicRaycaster raycaster)
+		internal static void NotifySettingsClosedCurrent(bool allowAutoDecision, CycleCountdownHud preferred = null)
+		{
+			try
+			{
+				CycleCountdownHud instance = preferred;
+				if (instance == null || instance.cleanedUp)
+					instance = Instance;
+				if (instance != null && !instance.cleanedUp)
+					instance.NotifySettingsClosed(allowAutoDecision);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown settings close notification warning: " + ex.Message);
+			}
+		}
+
+		internal static void NotifyDecisionClosedCurrent(CycleCountdownHud preferred = null)
+		{
+			try
+			{
+				CycleCountdownHud instance = preferred;
+				if (instance == null || instance.cleanedUp)
+					instance = Instance;
+				if (instance != null && !instance.cleanedUp)
+					instance.NotifyDecisionClosed();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown decision close notification warning: " + ex.Message);
+			}
+		}
+
+		private void Initialize(RectTransform canvas, RectTransform hudRoot, GraphicRaycaster raycaster, CycleCountdownHudUpdateDriver updateDriver)
 		{
 			canvasRect = canvas;
 			hudRootRect = hudRoot;
 			hudRaycaster = raycaster;
+			driver = updateDriver;
 			ConfigureHudCanvas();
 			store = CycleCountdownUiSupport.LoadStore();
 			planner = new CycleReminderPlanner();
@@ -281,15 +392,111 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
+		private void EnsureRuntimeRoot()
+		{
+			if (cleanedUp)
+				return;
+			if (hudRootRect == null || capsuleRect == null)
+			{
+				initialized = false;
+				return;
+			}
+			GameObject rootObject = hudRootRect.gameObject;
+			if (rootObject == null)
+			{
+				initialized = false;
+				return;
+			}
+			if (!rootObject.activeSelf)
+				rootObject.SetActive(true);
+			if (canvasRect == null)
+			{
+				GameScreenManager manager = GameScreenManager.Instance;
+				RectTransform parentCanvas = manager != null && manager.ssOverlayCanvas != null
+					? manager.ssOverlayCanvas.GetComponent<RectTransform>() : null;
+				if (parentCanvas != null)
+					canvasRect = parentCanvas;
+				else if (rootObject.transform.parent != null)
+					canvasRect = rootObject.transform.parent as RectTransform;
+			}
+			if (hudRaycaster == null)
+			{
+				hudRaycaster = rootObject.GetComponent<GraphicRaycaster>();
+				if (hudRaycaster == null)
+					hudRaycaster = rootObject.AddComponent<GraphicRaycaster>();
+			}
+			if (hudCanvas == null || hudCanvas.gameObject != rootObject)
+				ConfigureHudCanvas();
+			if (hudCanvas == null || hudRaycaster == null)
+				initialized = false;
+		}
+
 		private void ApplyModalCanvasSuppression(bool suppressed)
 		{
-			if (hudCanvasSuppressed == suppressed)
+			if (cleanedUp)
 				return;
-			hudCanvasSuppressed = suppressed;
-			if (hudRaycaster != null)
-				hudRaycaster.enabled = !suppressed;
-			if (hudCanvas is Behaviour canvasBehaviour)
-				canvasBehaviour.enabled = !suppressed;
+			EnsureRuntimeRoot();
+			bool enable = !suppressed;
+			bool changed = false;
+			if (hudRaycaster != null && hudRaycaster.enabled != enable)
+			{
+				hudRaycaster.enabled = enable;
+				changed = true;
+			}
+			if (hudCanvas is Behaviour canvasBehaviour && canvasBehaviour.enabled != enable)
+			{
+				canvasBehaviour.enabled = enable;
+				changed = true;
+			}
+			if (enable && changed)
+				RecoverVisualState(true);
+		}
+
+		private void RecoverVisualState(bool forceLayout)
+		{
+			if (cleanedUp || store == null || store.Config == null)
+				return;
+			EnsureRuntimeRoot();
+			if (hudRootRect == null || capsuleRect == null)
+				return;
+			bool visible = store.Config.HudVisible;
+			ApplyHudVisibility(visible);
+			if (!visible)
+				return;
+			LayoutHud(forceLayout);
+			UpdateCapsuleVisual();
+			UpdateClockLabel();
+		}
+
+		private void ApplyHudToggleRecovery(bool visible)
+		{
+			if (cleanedUp || store == null || store.Config == null)
+				return;
+			EnsureRuntimeRoot();
+			if (capsuleRect == null || store.Config == null)
+				return;
+			ApplyHudVisibility(visible);
+			ApplyModalCanvasSuppression(IsExplicitModalState());
+			RecoverVisualState(true);
+		}
+
+		internal static void RecoverAfterHudToggle(bool visible)
+		{
+			try
+			{
+				EnsureCreated();
+				CycleCountdownHud instance = Instance;
+				if (instance == null || instance.cleanedUp)
+				{
+					Debug.LogWarning("[OniPlus] CycleCountdown HUD recovery failed: instance unavailable.");
+					return;
+				}
+				instance.ApplyHudToggleRecovery(visible);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogError("[OniPlus] CycleCountdown HUD recovery after toggle failed: " + ex);
+			}
 		}
 
 		private static bool IsExplicitModalState()
@@ -341,6 +548,7 @@ namespace OniPlus.CycleCountdown
 
 		private void CleanupInternal()
 		{
+			initialized = false;
 			if (newDaySubscription >= 0)
 			{
 				try
@@ -376,7 +584,6 @@ namespace OniPlus.CycleCountdown
 			capsuleImage = null;
 			hudCanvas = null;
 			hudRaycaster = null;
-			hudCanvasSuppressed = false;
 			hudRootRect = null;
 			lastClockMinuteKey = -1;
 			hudRows.Clear();
@@ -389,6 +596,22 @@ namespace OniPlus.CycleCountdown
 		{
 			if (Instance == this)
 				Instance = null;
+			initialized = false;
+				CycleCountdownHudUpdateDriver ownedDriver = driver;
+			driver = null;
+			if (ownedDriver != null)
+			{
+				ownedDriver.Owner = null;
+				try
+				{
+					if (ownedDriver.gameObject != null)
+						Destroy(ownedDriver.gameObject);
+				}
+				catch
+				{
+					// Best-effort cleanup of the HUD update driver.
+				}
+			}
 			if (!cleanedUp)
 			{
 				cleanedUp = true;
@@ -398,12 +621,15 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
-		private void Update()
+		internal void UpdateFrame()
 		{
-			if (cleanedUp || store == null || canvasRect == null || capsuleRect == null)
+			if (cleanedUp || store == null || store.Config == null)
 				return;
 			try
 			{
+				EnsureRuntimeRoot();
+				if (canvasRect == null || capsuleRect == null)
+					return;
 				if (newDaySubscription < 0)
 					SubscribeNewDay();
 				ApplyModalCanvasSuppression(IsExplicitModalState());
@@ -419,8 +645,8 @@ namespace OniPlus.CycleCountdown
 					RefreshBoard(cycle);
 					EvaluateCycle(false);
 				}
-				bool visible = store.Config != null && store.Config.HudVisible;
-				if (visible != lastAppliedVisibility)
+				bool visible = store.Config.HudVisible;
+				if (visible != lastAppliedVisibility || capsuleRootActive() != visible)
 					ApplyHudVisibility(visible);
 				if (!visible)
 				{
@@ -452,10 +678,18 @@ namespace OniPlus.CycleCountdown
 
 		private void ApplyHudVisibility(bool visible)
 		{
+			if (capsuleRect == null)
+				return;
 			lastAppliedVisibility = visible;
 			if (capsuleRootActive() != visible)
 				capsuleRect.gameObject.SetActive(visible);
-			if (!visible)
+			if (visible)
+			{
+				if (hudRows.Count > 0 && hudRows[0] != null && hudRows[0].Row != null
+					&& !hudRows[0].Row.gameObject.activeSelf)
+					hudRows[0].Row.gameObject.SetActive(true);
+			}
+			else
 			{
 				hover.ForceClose();
 				HideDropdown();
@@ -469,22 +703,85 @@ namespace OniPlus.CycleCountdown
 
 		private CycleTaskBoard RefreshBoard(int displayCycle)
 		{
+			if (cleanedUp || store == null || store.Config == null)
+				return board;
 			if (displayCycle <= 0)
 				displayCycle = CycleCountdownUiSupport.GetDisplayCycle();
 			lastDisplayCycle = displayCycle;
-			enabledBoards.Clear();
-			enabledBoards.AddRange(CycleTaskCalculator.BuildEnabledTemplateBoards(store.Config, displayCycle));
-			board = CycleTaskCalculator.BuildEnabledSummaryBoard(store.Config, displayCycle);
-			hudRowData.Clear();
-			hudRowData.AddRange(CycleTaskCalculator.BuildHudRows(store.Config, displayCycle));
+			try
+			{
+				enabledBoards.Clear();
+				enabledBoards.AddRange(CycleTaskCalculator.BuildEnabledTemplateBoards(store.Config, displayCycle));
+			}
+			catch (Exception ex)
+			{
+				enabledBoards.Clear();
+				LogErrorOnce(ex);
+			}
+			try
+			{
+				board = CycleTaskCalculator.BuildEnabledSummaryBoard(store.Config, displayCycle);
+			}
+			catch (Exception ex)
+			{
+				LogErrorOnce(ex);
+			}
+			try
+			{
+				hudRowData.Clear();
+				List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(store.Config, displayCycle);
+				if (rows != null)
+					hudRowData.AddRange(rows);
+			}
+			catch (Exception ex)
+			{
+				hudRowData.Clear();
+				LogErrorOnce(ex);
+			}
+			EnsureHudRowData();
 			if (dropdownRoot != null && dropdownRoot.gameObject.activeSelf)
 			{
-				RebuildDropdownContent();
-				UiComponents.FinalizeLayout(dropdownRoot, dropdownContent);
-				LayoutHud(true);
+				try
+				{
+					RebuildDropdownContent();
+					UiComponents.FinalizeLayout(dropdownRoot, dropdownContent);
+					LayoutHud(true);
+				}
+				catch (Exception ex)
+				{
+					LogErrorOnce(ex);
+				}
 			}
 			UpdateCapsuleVisual();
 			return board;
+		}
+
+		private static CycleHudRow CreatePlaceholderHudRow(int rowIndex)
+		{
+			return new CycleHudRow
+			{
+				ShortName = "—",
+				CategoryShortName = "未分类",
+				LeftColumnText = "—",
+				HasPending = false,
+				IsPlaceholder = true,
+				Remaining = int.MaxValue,
+				RowIndex = Math.Max(0, rowIndex)
+			};
+		}
+
+		private void EnsureHudRowData()
+		{
+			int maxRows = CycleCountdownHudLayout.CapsuleMaxVisibleRows;
+			if (hudRowData.Count > maxRows)
+				hudRowData.RemoveRange(maxRows, hudRowData.Count - maxRows);
+			for (int i = 0; i < hudRowData.Count; i++)
+			{
+				if (hudRowData[i] == null)
+					hudRowData[i] = CreatePlaceholderHudRow(i);
+			}
+			if (hudRowData.Count == 0)
+				hudRowData.Add(CreatePlaceholderHudRow(0));
 		}
 
 		internal CycleTaskBoard RefreshBoardNow()
@@ -496,13 +793,12 @@ namespace OniPlus.CycleCountdown
 
 		internal void RefreshFromStore()
 		{
-			if (cleanedUp)
+			if (cleanedUp || store == null || store.Config == null)
 				return;
 			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
 			if (lastAppliedVisibility != store.Config.HudVisible)
 				ApplyHudVisibility(store.Config.HudVisible);
-			UpdateCapsuleVisual();
-			LayoutHud(true);
+			RecoverVisualState(true);
 		}
 
 		private void UpdateCapsuleVisual()
@@ -511,16 +807,20 @@ namespace OniPlus.CycleCountdown
 				return;
 			double now = Time.unscaledTime;
 			int enabledCount = enabledBoards.Count;
-			int visibleRows = CycleCountdownHudLayout.ClampVisibleRowCount(hudRowData.Count);
+			int dataCount = hudRowData.Count;
+			int visibleRows = CycleCountdownRuntimeSafety.VisibleRowCount(dataCount);
 			for (int i = 0; i < hudRows.Count; i++)
 			{
 				HudRowView view = hudRows[i];
-				bool active = i < visibleRows && i < hudRowData.Count;
+				if (view == null || view.Row == null)
+					continue;
+				bool active = CycleCountdownRuntimeSafety.IsCapsuleRowActive(i, dataCount, hudRows.Count)
+					&& i < visibleRows;
 				if (view.Row.gameObject.activeSelf != active)
 					view.Row.gameObject.SetActive(active);
 				if (!active)
 					continue;
-				CycleHudRow row = i < hudRowData.Count ? hudRowData[i] : null;
+				CycleHudRow row = i < dataCount ? hudRowData[i] : null;
 				bool overdue = row != null && row.HasPending && row.Display != null
 					&& (row.IsOverdue || row.Display.IsOverdue);
 				float pulse = CycleCountdownHudPalette.CapsuleRowPulse(row, now);
@@ -557,7 +857,7 @@ namespace OniPlus.CycleCountdown
 
 		private void UpdateClockLabel()
 		{
-			if (hudRows.Count == 0 || hudRows[0].LeftColumnLabel == null)
+			if (hudRows.Count == 0 || hudRows[0] == null || hudRows[0].LeftColumnLabel == null)
 				return;
 			System.DateTime now = System.DateTime.Now;
 			int minuteKey = now.Hour * 60 + now.Minute;
@@ -654,12 +954,15 @@ namespace OniPlus.CycleCountdown
 			planner.SetSettingsOpen(true);
 			if (CycleCountdownSettingsScreen.Open(this, store, planner))
 			{
+				planner.SetSettingsOpen(true);
 				ApplyModalCanvasSuppression(true);
+				RecoverVisualState(true);
 			}
 			else
 			{
 				planner.SetSettingsOpen(false);
 				ApplyModalCanvasSuppression(IsExplicitModalState());
+				RecoverVisualState(true);
 				Debug.LogWarning("[OniPlus] CycleCountdown settings screen could not be opened.");
 			}
 		}
@@ -674,7 +977,7 @@ namespace OniPlus.CycleCountdown
 			planner.OnDecisionClosed(board);
 			reminderDeferredForMain = board != null && board.HasOverduePending;
 			ApplyModalCanvasSuppression(true);
-			UpdateCapsuleVisual();
+			RecoverVisualState(true);
 		}
 
 		internal void NotifySettingsClosed(bool allowAutoDecision)
@@ -703,6 +1006,7 @@ namespace OniPlus.CycleCountdown
 			}
 			UpdateCapsuleVisual();
 			ApplyModalCanvasSuppression(IsExplicitModalState());
+			RecoverVisualState(true);
 		}
 
 		internal void NotifyDecisionClosed()
@@ -713,15 +1017,25 @@ namespace OniPlus.CycleCountdown
 			planner.OnDecisionClosed(board);
 			UpdateCapsuleVisual();
 			ApplyModalCanvasSuppression(IsExplicitModalState());
+			RecoverVisualState(true);
 		}
 
 		internal CycleTaskBoard HandleDecisionAction()
 		{
 			if (cleanedUp)
 				return null;
-			CycleTaskBoard refreshed = RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
-			UpdateCapsuleVisual();
-			return refreshed;
+			try
+			{
+				CycleTaskBoard refreshed = RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+				UpdateCapsuleVisual();
+				return refreshed;
+			}
+			catch (Exception ex)
+			{
+				LogErrorOnce(ex);
+				RecoverVisualState(true);
+				return board;
+			}
 		}
 
 		private void LayoutHud(bool forceLayout)
@@ -730,6 +1044,8 @@ namespace OniPlus.CycleCountdown
 				return;
 			float canvasW = canvasRect.rect.width;
 			float canvasH = canvasRect.rect.height;
+			if (!CycleCountdownRuntimeSafety.IsFinite(canvasW) || !CycleCountdownRuntimeSafety.IsFinite(canvasH))
+				return;
 			if (canvasW < 2f || canvasH < 2f)
 				return;
 			CycleHudSize capsuleSize = CycleCountdownHudLayout.CapsuleSize(canvasW);
@@ -737,47 +1053,48 @@ namespace OniPlus.CycleCountdown
 			float capsuleHeight = CycleCountdownHudLayout.CapsuleStackHeight(hudRowData.Count);
 			if (Mathf.Abs(capsuleRect.sizeDelta.x - capsuleWidth) > 0.5f || Mathf.Abs(capsuleRect.sizeDelta.y - capsuleHeight) > 0.5f)
 				capsuleRect.sizeDelta = new Vector2(capsuleWidth, capsuleHeight);
-			int visibleRows = CycleCountdownHudLayout.ClampVisibleRowCount(hudRowData.Count);
 			for (int i = 0; i < hudRows.Count; i++)
 			{
 				HudRowView view = hudRows[i];
-				if (view.Row == null)
+				if (view == null || view.Row == null)
 					continue;
 				view.Row.sizeDelta = new Vector2(capsuleWidth, CycleCountdownHudLayout.CapsuleHeight);
 				view.Row.anchoredPosition = new Vector2(0f, -CycleCountdownHudLayout.CapsuleRowTopOffset(i));
-				bool active = i < visibleRows;
+				bool active = CycleCountdownRuntimeSafety.IsCapsuleRowActive(i, hudRowData.Count, hudRows.Count);
 				if (view.Row.gameObject.activeSelf != active)
 					view.Row.gameObject.SetActive(active);
 			}
 
+			Vector2 anchored = capsuleRect.anchoredPosition;
+			bool anchoredFinite = CycleCountdownRuntimeSafety.IsFinite(anchored.x)
+				&& CycleCountdownRuntimeSafety.IsFinite(anchored.y);
 			if (!capsulePressing)
 			{
-				float rangeX = Mathf.Max(1f, canvasW - capsuleWidth);
-				float rangeY = Mathf.Max(1f, canvasH - capsuleHeight);
-				Vector2 desired;
-				if (store.Config.HudHasCustomPosition)
+				float defaultY = canvasH - ComputeTopInset(canvasH) - capsuleHeight;
+				CycleHudPoint point = CycleCountdownRuntimeSafety.ResolveCapsulePosition(
+					canvasW, canvasH, capsuleWidth, capsuleHeight,
+					store.Config.HudHasCustomPosition, store.Config.HudXRatio, store.Config.HudYRatio,
+					EdgeMargin, defaultY);
+				Vector2 desired = new Vector2(point.X, point.Y);
+				if (forceLayout || !anchoredFinite || (anchored - desired).sqrMagnitude > 0.01f)
 				{
-					desired = new Vector2(CycleTaskCalculator.Clamp01(store.Config.HudXRatio) * rangeX,
-						CycleTaskCalculator.Clamp01(store.Config.HudYRatio) * rangeY);
-				}
-				else
-				{
-					desired = new Vector2(rangeX * 0.5f, canvasH - ComputeTopInset(canvasH) - capsuleHeight);
-				}
-				desired.x = Mathf.Clamp(desired.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
-				desired.y = Mathf.Clamp(desired.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - capsuleHeight - EdgeMargin));
-				if (forceLayout || (capsuleRect.anchoredPosition - desired).sqrMagnitude > 0.01f)
 					capsuleRect.anchoredPosition = desired;
+					anchored = desired;
+				}
 			}
 			else
 			{
-				Vector2 current = capsuleRect.anchoredPosition;
-				current.x = Mathf.Clamp(current.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
-				current.y = Mathf.Clamp(current.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - capsuleHeight - EdgeMargin));
-				capsuleRect.anchoredPosition = current;
+				CycleHudPoint clamped = CycleCountdownRuntimeSafety.ClampCapsulePosition(
+					anchored.x, anchored.y, canvasW, canvasH, capsuleWidth, capsuleHeight, EdgeMargin);
+				Vector2 safe = new Vector2(clamped.X, clamped.Y);
+				if (!anchoredFinite || (anchored - safe).sqrMagnitude > 0.0001f)
+				{
+					capsuleRect.anchoredPosition = safe;
+					anchored = safe;
+				}
 			}
 
-			capsuleHoverRect = new Rect(capsuleRect.anchoredPosition.x, capsuleRect.anchoredPosition.y, capsuleWidth, capsuleHeight);
+			capsuleHoverRect = new Rect(anchored.x, anchored.y, capsuleWidth, capsuleHeight);
 			if (dropdownRoot != null && dropdownRoot.gameObject.activeSelf)
 				PlaceDropdown(canvasW, canvasH);
 		}
@@ -1019,7 +1336,17 @@ namespace OniPlus.CycleCountdown
 			capsulePressing = true;
 			dragMoved = false;
 			dragStartMouse = mouse;
-			dragStartPosition = capsuleRect.anchoredPosition;
+			Vector2 start = capsuleRect.anchoredPosition;
+			if (!CycleCountdownRuntimeSafety.IsFinite(start.x) || !CycleCountdownRuntimeSafety.IsFinite(start.y))
+				start = Vector2.zero;
+			if (canvasRect != null)
+			{
+				CycleHudPoint clamped = CycleCountdownRuntimeSafety.ClampCapsulePosition(
+					start.x, start.y, canvasRect.rect.width, canvasRect.rect.height,
+					capsuleRect.sizeDelta.x, capsuleRect.sizeDelta.y, EdgeMargin);
+				start = new Vector2(clamped.X, clamped.Y);
+			}
+			dragStartPosition = start;
 			if (hover.IsOpen)
 			{
 				hover.ForceClose();
@@ -1044,10 +1371,11 @@ namespace OniPlus.CycleCountdown
 			float capsuleHeight = capsuleRect.sizeDelta.y;
 			Vector2 localDelta = ScreenDeltaToLocal(delta);
 			Vector2 position = dragStartPosition + localDelta;
-			position.x = Mathf.Clamp(position.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
-			position.y = Mathf.Clamp(position.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - capsuleHeight - EdgeMargin));
-			capsuleRect.anchoredPosition = position;
-			capsuleHoverRect = new Rect(position.x, position.y, capsuleWidth, capsuleHeight);
+			CycleHudPoint clamped = CycleCountdownRuntimeSafety.ClampCapsulePosition(
+				position.x, position.y, canvasW, canvasH, capsuleWidth, capsuleHeight, EdgeMargin);
+			Vector2 safe = new Vector2(clamped.X, clamped.Y);
+			capsuleRect.anchoredPosition = safe;
+			capsuleHoverRect = new Rect(safe.x, safe.y, capsuleWidth, capsuleHeight);
 		}
 
 		private void EndDrag()
@@ -1075,14 +1403,22 @@ namespace OniPlus.CycleCountdown
 
 		private void SaveCurrentPosition()
 		{
-			if (store == null || canvasRect == null || capsuleRect == null)
+			if (store == null || store.Config == null || canvasRect == null || capsuleRect == null)
 				return;
 			float canvasW = canvasRect.rect.width;
 			float canvasH = canvasRect.rect.height;
-			float rangeX = Mathf.Max(1f, canvasW - capsuleRect.sizeDelta.x);
-			float rangeY = Mathf.Max(1f, canvasH - capsuleRect.sizeDelta.y);
-			float nx = Mathf.Clamp01(capsuleRect.anchoredPosition.x / rangeX);
-			float ny = Mathf.Clamp01(capsuleRect.anchoredPosition.y / rangeY);
+			float capsuleWidth = capsuleRect.sizeDelta.x;
+			float capsuleHeight = capsuleRect.sizeDelta.y;
+			float fallbackX = store.Config.HudHasCustomPosition ? store.Config.HudXRatio : 0.5f;
+			float fallbackY = store.Config.HudHasCustomPosition ? store.Config.HudYRatio : 0.5f;
+			Vector2 current = capsuleRect.anchoredPosition;
+			float nx = CycleCountdownRuntimeSafety.NormalizePositionRatio(current.x, canvasW, capsuleWidth, fallbackX);
+			float ny = CycleCountdownRuntimeSafety.NormalizePositionRatio(current.y, canvasH, capsuleHeight, fallbackY);
+			CycleHudPoint safe = CycleCountdownRuntimeSafety.ResolveCapsulePosition(
+				canvasW, canvasH, capsuleWidth, capsuleHeight, true, nx, ny, EdgeMargin, canvasH - capsuleHeight);
+			Vector2 safePosition = new Vector2(safe.X, safe.Y);
+			capsuleRect.anchoredPosition = safePosition;
+			capsuleHoverRect = new Rect(safePosition.x, safePosition.y, capsuleWidth, capsuleHeight);
 			bool saved = store.SetHudPosition(nx, ny);
 			if (!saved)
 				Debug.LogWarning("[OniPlus] CycleCountdown HUD position save warning: " + store.LastError);

@@ -131,15 +131,52 @@ namespace OniPlus.UI
 			return true;
 		}
 
-		internal static bool IsPanelOpen => Instance != null && Instance.IsActive();
+		internal static bool IsPanelOpen => IsRuntimeOpen(Instance);
+
+		private bool IsRuntimeOpen()
+		{
+			if (deactivated || this == null || gameObject == null || !gameObject.activeInHierarchy)
+				return false;
+			return IsActive();
+		}
+
+		private static bool IsRuntimeOpen(OniPlusMainScreen screen)
+		{
+			return screen != null && screen.IsRuntimeOpen();
+		}
+
+		private static void ReleaseStaleInstance(OniPlusMainScreen screen)
+		{
+			if (ReferenceEquals(Instance, screen))
+				Instance = null;
+			if (ReferenceEquals(screen, null))
+				return;
+			try
+			{
+				if (screen != null && screen.gameObject != null)
+					Destroy(screen.gameObject);
+			}
+			catch
+			{
+				// Best-effort cleanup of a stale main panel object.
+			}
+			try { OniPlusHudButton.RefreshActiveState(); } catch { }
+		}
 
 		internal static void CloseIfOpen()
 		{
 			try
 			{
 				OniPlusMainScreen instance = Instance;
-				if (instance != null)
-					instance.CloseScreen();
+				if (instance == null)
+					return;
+				if (!instance.IsRuntimeOpen())
+				{
+					ReleaseStaleInstance(instance);
+					CycleCountdownHud.NotifyMainScreenClosed();
+					return;
+				}
+				instance.CloseScreen();
 			}
 			catch (Exception ex)
 			{
@@ -176,7 +213,7 @@ namespace OniPlus.UI
 			{
 				if (Game.Instance == null)
 					return;
-				if (Instance != null && Instance.IsActive())
+				if (IsRuntimeOpen(Instance))
 				{
 					Instance.CloseScreen();
 					return;
@@ -203,12 +240,17 @@ namespace OniPlus.UI
 					return;
 				}
 				CycleCountdownHud.PrepareForMainScreen();
-				if (Instance != null)
+				OniPlusMainScreen existing = Instance;
+				if (existing != null)
 				{
-					Instance.ReloadAllData();
-					Instance.BuildContent(true);
-					OniPlusPinnedImageOverlay.BringToFront();
-					return;
+					if (existing.IsRuntimeOpen())
+					{
+						existing.ReloadAllData();
+						existing.BuildContent(true);
+						OniPlusPinnedImageOverlay.BringToFront();
+						return;
+					}
+					ReleaseStaleInstance(existing);
 				}
 
 				var root = new GameObject("OniPlusMainScreen", typeof(RectTransform));
@@ -251,14 +293,9 @@ namespace OniPlus.UI
 				Debug.LogError("[OniPlus] 打开主面板异常: " + ex);
 				if (Instance != null)
 				{
-					try
-					{
-						Instance.CloseScreen();
-					}
-					catch
-					{
-						// Ignore cleanup errors while handling the original failure.
-					}
+					OniPlusMainScreen failed = Instance;
+					try { failed.CloseScreen(); } catch { }
+					ReleaseStaleInstance(failed);
 				}
 			}
 		}

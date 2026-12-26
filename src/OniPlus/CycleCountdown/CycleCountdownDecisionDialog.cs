@@ -49,10 +49,64 @@ namespace OniPlus.CycleCountdown
 		private CycleTaskStore store;
 		private bool previousCameraControlDisabled;
 		private bool cleanedUp;
+		private bool isOpen;
 		private bool hudNotified;
 		private string lastError = string.Empty;
 
-		internal static bool IsOpen => Instance != null;
+		internal static bool IsOpen => IsRuntimeOpen(Instance);
+
+		private static bool IsRuntimeOpen(CycleCountdownDecisionDialog dialog)
+		{
+			if (ReferenceEquals(dialog, null) || dialog == null)
+				return false;
+			try
+			{
+				bool activeInHierarchy = dialog.gameObject != null && dialog.gameObject.activeInHierarchy;
+				bool screenActive = dialog.IsActive();
+				return CycleCountdownRuntimeSafety.IsScreenOpen(
+					true, dialog.isOpen, dialog.cleanedUp, activeInHierarchy, screenActive);
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		private static void ReleaseStaleInstance(CycleCountdownDecisionDialog dialog)
+		{
+			if (ReferenceEquals(Instance, dialog))
+				Instance = null;
+			if (ReferenceEquals(dialog, null))
+				return;
+			try
+			{
+				dialog.isOpen = false;
+				if (dialog != null)
+					dialog.CleanupInternal();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown decision stale cleanup warning: " + ex.Message);
+			}
+			try
+			{
+				if (dialog != null && dialog.gameObject != null)
+					UnityEngine.Object.Destroy(dialog.gameObject);
+			}
+			catch
+			{
+				// Best-effort cleanup of a stale decision dialog.
+			}
+			try
+			{
+				if (dialog != null)
+					dialog.NotifyHudClosed();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown decision stale notify warning: " + ex.Message);
+			}
+		}
 
 		public override float GetSortKey()
 		{
@@ -67,10 +121,18 @@ namespace OniPlus.CycleCountdown
 		internal static bool Open(CycleCountdownHud hud, CycleTaskStore store, CycleReminderPlanner planner)
 		{
 			GameObject root = null;
+			CycleCountdownDecisionDialog dialog = null;
 			try
 			{
-				if (hud == null || store == null || Instance != null || Game.Instance == null)
+				if (hud == null || store == null || Game.Instance == null)
 					return false;
+				CycleCountdownDecisionDialog existing = Instance;
+				if (existing != null)
+				{
+					if (IsRuntimeOpen(existing))
+						return false;
+					ReleaseStaleInstance(existing);
+				}
 				GameScreenManager manager = GameScreenManager.Instance;
 				if (manager == null || manager.ssOverlayCanvas == null)
 					return false;
@@ -111,7 +173,7 @@ namespace OniPlus.CycleCountdown
 					UiComponents.AlignUpperCenter, true, false, true, true);
 				root.transform.SetAsLastSibling();
 
-				CycleCountdownDecisionDialog dialog = root.AddComponent<CycleCountdownDecisionDialog>();
+				dialog = root.AddComponent<CycleCountdownDecisionDialog>();
 				dialog.rootRect = rect;
 				dialog.hud = hud;
 				dialog.store = store;
@@ -119,12 +181,20 @@ namespace OniPlus.CycleCountdown
 				dialog.RebuildRows(overdue);
 				Instance = dialog;
 				dialog.Activate();
+				dialog.isOpen = true;
 				Debug.Log("[OniPlus] CycleCountdown overdue decision dialog opened for " + overdue.Count + " task(s).");
 				return true;
 			}
 			catch (Exception ex)
 			{
 				Debug.LogError("[OniPlus] CycleCountdown decision dialog open failed: " + ex);
+				if (ReferenceEquals(Instance, dialog))
+					Instance = null;
+				if (dialog != null)
+				{
+					dialog.isOpen = false;
+					dialog.cleanedUp = true;
+				}
 				if (root != null)
 				{
 					try { UnityEngine.Object.Destroy(root); } catch { }
@@ -177,19 +247,56 @@ namespace OniPlus.CycleCountdown
 		{
 			if (listContent == null)
 				return;
-			CycleCountdownUiSupport.DestroyChildren(listContent);
+			if (overdue == null)
+				overdue = new List<CycleTemplateTaskDisplay>();
+			try
+			{
+				CycleCountdownUiSupport.DestroyChildren(listContent);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown decision row clear warning: " + ex.Message);
+			}
 			if (headerLabel != null)
 				headerLabel.text = "到期任务提醒（" + overdue.Count + " 条）";
 			UpdateErrorLabel();
 			if (overdue.Count == 0)
 			{
-				errorLabel.text = "所有到期任务都已处理。";
-				errorLabel.color = HintColor;
+				if (errorLabel != null)
+				{
+					errorLabel.text = "所有到期任务都已处理。";
+					errorLabel.color = HintColor;
+				}
 				return;
 			}
+			bool rowFailed = false;
 			for (int i = 0; i < overdue.Count; i++)
-				BuildRow(overdue[i]);
-			UiComponents.FinalizeLayout(rootRect, listContent);
+			{
+				if (overdue[i] == null)
+					continue;
+				try
+				{
+					BuildRow(overdue[i]);
+				}
+				catch (Exception ex)
+				{
+					rowFailed = true;
+					Debug.LogWarning("[OniPlus] CycleCountdown decision row build warning: " + ex.Message);
+				}
+			}
+			if (rowFailed)
+			{
+				lastError = "部分到期任务行渲染失败，请重试。";
+				UpdateErrorLabel();
+			}
+			try
+			{
+				UiComponents.FinalizeLayout(rootRect, listContent);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown decision layout warning: " + ex.Message);
+			}
 			try
 			{
 				if (listScroll != null)
@@ -287,34 +394,43 @@ namespace OniPlus.CycleCountdown
 		{
 			if (cleanedUp || store == null || hud == null)
 				return;
-			bool ok;
-			switch (action)
+			try
 			{
-				case DecisionAction.Complete:
-					ok = store.MarkCompleted(templateId, taskId);
-					break;
-				case DecisionAction.Skip:
-					ok = store.MarkSkipped(templateId, taskId);
-					break;
-				default:
-					ok = store.SnoozeTask(templateId, taskId, hud.CurrentDisplayCycle);
-					break;
+				bool ok;
+				switch (action)
+				{
+					case DecisionAction.Complete:
+						ok = store.MarkCompleted(templateId, taskId);
+						break;
+					case DecisionAction.Skip:
+						ok = store.MarkSkipped(templateId, taskId);
+						break;
+					default:
+						ok = store.SnoozeTask(templateId, taskId, hud.CurrentDisplayCycle);
+						break;
+				}
+				if (!ok)
+				{
+					lastError = string.IsNullOrEmpty(store.LastError) ? "操作失败。" : store.LastError;
+					UpdateErrorLabel();
+					return;
+				}
+				lastError = string.Empty;
+				hud.HandleDecisionAction();
+				List<CycleTemplateTaskDisplay> overdue = CollectOverdue(store.Config, hud.CurrentDisplayCycle);
+				if (overdue.Count == 0)
+				{
+					CloseScreen();
+					return;
+				}
+				RebuildRows(overdue);
 			}
-			if (!ok)
+			catch (Exception ex)
 			{
-				lastError = string.IsNullOrEmpty(store.LastError) ? "操作失败。" : store.LastError;
+				Debug.LogWarning("[OniPlus] CycleCountdown decision action warning: " + ex.Message);
+				lastError = "处理决定失败：" + ex.Message;
 				UpdateErrorLabel();
-				return;
 			}
-			lastError = string.Empty;
-			CycleTaskBoard latest = hud.HandleDecisionAction();
-			List<CycleTemplateTaskDisplay> overdue = CollectOverdue(store.Config, hud.CurrentDisplayCycle);
-			if (overdue.Count == 0)
-			{
-				CloseScreen();
-				return;
-			}
-			RebuildRows(overdue);
 		}
 
 		private void UpdateErrorLabel()
@@ -371,6 +487,7 @@ namespace OniPlus.CycleCountdown
 
 		private void CleanupInternal()
 		{
+			isOpen = false;
 			if (cleanedUp)
 				return;
 			cleanedUp = true;
@@ -403,8 +520,7 @@ namespace OniPlus.CycleCountdown
 			hudNotified = true;
 			try
 			{
-				if (hud != null)
-					hud.NotifyDecisionClosed();
+				CycleCountdownHud.NotifyDecisionClosedCurrent(hud);
 			}
 			catch (Exception ex)
 			{
@@ -433,6 +549,7 @@ namespace OniPlus.CycleCountdown
 
 		private void CloseInternal()
 		{
+			isOpen = false;
 			try
 			{
 				if (!cleanedUp)
@@ -453,6 +570,7 @@ namespace OniPlus.CycleCountdown
 			catch (Exception ex)
 			{
 				Debug.LogWarning("[OniPlus] CycleCountdown decision close warning: " + ex.Message);
+				isOpen = false;
 				CleanupInternal();
 				try
 				{
