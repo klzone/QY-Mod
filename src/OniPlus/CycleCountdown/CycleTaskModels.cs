@@ -395,6 +395,9 @@ namespace OniPlus.CycleCountdown
 		public string TemplateId = string.Empty;
 		public string TemplateName = string.Empty;
 		public string ShortName = string.Empty;
+		public string TaskId = string.Empty;
+		public string CategoryShortName = string.Empty;
+		public string LeftColumnText = "—";
 		public int EnabledOrder;
 		public int RowIndex;
 		public CycleTaskBoard Board;

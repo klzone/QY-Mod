@@ -60,6 +60,22 @@ namespace OniPlus.CycleCountdown
 			return (float)CycleTaskCalculator.OverduePulse01(unscaledTime);
 		}
 
+		internal static CycleRgb CapsuleRowBackground(CycleHudRow row, double unscaledTime)
+		{
+			if (row == null || !row.HasPending || row.Display == null)
+				return CycleTaskCalculator.NeutralColor;
+			if (row.IsOverdue || row.Display.IsOverdue)
+				return CycleTaskCalculator.OverduePulseColor(unscaledTime);
+			return row.Display.Color;
+		}
+
+		internal static float CapsuleRowPulse(CycleHudRow row, double unscaledTime)
+		{
+			if (row == null || !row.HasPending || row.Display == null || !(row.IsOverdue || row.Display.IsOverdue))
+				return 0f;
+			return (float)CycleTaskCalculator.OverduePulse01(unscaledTime);
+		}
+
 		internal static CycleRgb CapsuleTitleForeground()
 		{
 			return DarkInk;

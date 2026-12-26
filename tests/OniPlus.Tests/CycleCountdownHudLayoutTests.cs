@@ -344,6 +344,41 @@ namespace OniPlus.Tests
 		}
 
 		[Fact]
+		public void CapsuleStack_RowsAnchorTopDownWithoutOverlap_AndFitDynamicContainerHeight()
+		{
+			Assert.Equal(29f, CycleCountdownHudLayout.CapsuleHeight + CycleCountdownHudLayout.CapsuleRowSpacing, 3);
+			Assert.Equal(87f, CycleCountdownHudLayout.CapsuleRowTopOffset(3), 3);
+			Assert.Equal(113f, CycleCountdownHudLayout.CapsuleStackHeight(4), 3);
+
+			for (int rowCount = 1; rowCount <= CycleCountdownHudLayout.CapsuleMaxVisibleRows; rowCount++)
+			{
+				float stackHeight = rowCount * 26f + (rowCount - 1) * 3f;
+				Assert.Equal(stackHeight, CycleCountdownHudLayout.CapsuleStackHeight(rowCount), 3);
+				Assert.Equal(stackHeight, CycleCountdownHudLayout.CapsuleStackSize(1920f, rowCount).Height, 3);
+				for (int rowIndex = 0; rowIndex < rowCount; rowIndex++)
+				{
+					float top = CycleCountdownHudLayout.CapsuleRowTopOffset(rowIndex);
+					float bottom = top + CycleCountdownHudLayout.CapsuleHeight;
+					Assert.Equal(rowIndex * 29f, top, 3);
+					Assert.True(bottom <= stackHeight + 0.001f);
+					if (rowIndex > 0)
+					{
+						float previousTop = CycleCountdownHudLayout.CapsuleRowTopOffset(rowIndex - 1);
+						float previousBottom = previousTop + CycleCountdownHudLayout.CapsuleHeight;
+						Assert.Equal(CycleCountdownHudLayout.CapsuleRowSpacing, top - previousBottom, 3);
+						Assert.True(previousBottom < top);
+					}
+				}
+				Assert.Equal(stackHeight,
+					CycleCountdownHudLayout.CapsuleRowTopOffset(rowCount - 1) + CycleCountdownHudLayout.CapsuleHeight, 3);
+				float stackBottom = 200f - stackHeight;
+				float dropdownHeight = CycleCountdownHudLayout.DropdownHeight(9, 1080f);
+				Assert.Equal(stackBottom - 5f - dropdownHeight,
+					CycleCountdownHudLayout.DropdownBelowY(stackBottom, dropdownHeight, 5f), 3);
+			}
+		}
+
+		[Fact]
 		public void TemplateNameColumn_ReusesClockContrast_AndDropdownAnchorsBelowStack()
 		{
 			CycleRgb[] scenes = { SceneBlack, SceneWhite };

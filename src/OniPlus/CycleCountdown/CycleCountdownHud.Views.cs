@@ -28,7 +28,7 @@ namespace OniPlus.CycleCountdown
 
 		private void BuildCapsule()
 		{
-			capsuleRect = UiComponents.CreateRect(canvasRect, "CycleCountdownCapsule");
+			capsuleRect = UiComponents.CreateRect(hudRootRect != null ? hudRootRect : canvasRect, "CycleCountdownCapsule");
 			capsuleRect.anchorMin = new Vector2(0f, 0f);
 			capsuleRect.anchorMax = new Vector2(0f, 0f);
 			capsuleRect.pivot = new Vector2(0f, 0f);
@@ -143,7 +143,7 @@ namespace OniPlus.CycleCountdown
 		{
 			if (dropdownRoot != null)
 				return;
-			dropdownRoot = UiComponents.CreateRect(canvasRect, "CycleCountdownDropdown");
+			dropdownRoot = UiComponents.CreateRect(hudRootRect != null ? hudRootRect : canvasRect, "CycleCountdownDropdown");
 			dropdownRoot.anchorMin = new Vector2(0f, 0f);
 			dropdownRoot.anchorMax = new Vector2(0f, 0f);
 			dropdownRoot.pivot = new Vector2(0f, 0f);
@@ -220,9 +220,10 @@ namespace OniPlus.CycleCountdown
 				return;
 			CycleCountdownUiSupport.DestroyChildren(dropdownContent);
 			int enabledCount = enabledBoards.Count;
-			string enabledSuffix = enabledCount > CycleCountdownHudLayout.CapsuleMaxVisibleRows
-				? "（顶部显示前 " + CycleCountdownHudLayout.CapsuleMaxVisibleRows + " 个）" : string.Empty;
-			dropdownHeader.text = (enabledCount == 0 ? "未启用模板" : "已启用 " + enabledCount + " 个模板" + enabledSuffix)
+			int pendingCount = board != null ? board.PendingCount : 0;
+			string pendingSuffix = pendingCount > CycleCountdownHudLayout.CapsuleMaxVisibleRows
+				? "（顶部显示前 " + CycleCountdownHudLayout.CapsuleMaxVisibleRows + " 条）" : string.Empty;
+			dropdownHeader.text = (enabledCount == 0 ? "未启用模板" : "已启用 " + enabledCount + " 个模板" + pendingSuffix)
 				+ " · 待办 " + board.PendingCount + (board.OverdueCount > 0 ? " · 到期 " + board.OverdueCount : string.Empty);
 
 			int rowCount = 0;

@@ -34,6 +34,15 @@ namespace OniPlus.Tests
 			return config;
 		}
 
+		private static CycleTaskConfig SingleTemplateConfig(params CycleTaskItem[] tasks)
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			config.ActiveTemplateId = CycleTaskDefaults.BlankTemplateId;
+			config.EnabledTemplateIds = new List<string> { CycleTaskDefaults.BlankTemplateId };
+			config.TemplateRuns[CycleTaskDefaults.BlankTemplateId] = new List<CycleTaskItem>(tasks);
+			return config;
+		}
+
 		[Theory]
 		[InlineData(0, 1)]
 		[InlineData(9, 10)]
@@ -509,31 +518,31 @@ namespace OniPlus.Tests
 			Assert.NotEqual(standard.Board.NearestPending.Color, compact.Board.NearestPending.Color);
 
 			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 10);
-			Assert.Equal(2, rows.Count);
+			Assert.Equal(5, rows.Count);
 			CycleHudRow overdueRow = rows[0];
 			CycleHudRow normalRow = rows[1];
 			Assert.Equal(CycleTaskDefaults.StandardTemplateId, overdueRow.TemplateId);
 			Assert.Equal(CycleTaskDefaults.CompactTemplateId, normalRow.TemplateId);
+			Assert.Equal(10, overdueRow.Display.TargetCycle);
+			Assert.Equal(15, normalRow.Display.TargetCycle);
 			Assert.True(overdueRow.IsOverdue);
-			Assert.True(overdueRow.Board.HasOverduePending);
 			Assert.False(normalRow.IsOverdue);
-			Assert.False(normalRow.Board.HasOverduePending);
 			double halfPeriod = CycleTaskCalculator.OverduePulsePeriodSeconds * 0.5;
 			Assert.Equal(CycleTaskCalculator.OverdueRed,
-				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, 0.0));
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRow, 0.0));
 			Assert.Equal(CycleTaskCalculator.OverdueFlashBright,
-				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, halfPeriod));
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRow, halfPeriod));
 			Assert.NotEqual(
-				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, 0.0),
-				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, halfPeriod));
-			CycleRgb normalAtStart = CycleCountdownHudPalette.CapsuleBackground(normalRow.Board, 0.0);
-			CycleRgb normalAtHalf = CycleCountdownHudPalette.CapsuleBackground(normalRow.Board, halfPeriod);
-			Assert.Equal(normalRow.Board.NearestPending.Color, normalAtStart);
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRow, 0.0),
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRow, halfPeriod));
+			CycleRgb normalAtStart = CycleCountdownHudPalette.CapsuleRowBackground(normalRow, 0.0);
+			CycleRgb normalAtHalf = CycleCountdownHudPalette.CapsuleRowBackground(normalRow, halfPeriod);
+			Assert.Equal(normalRow.Display.Color, normalAtStart);
 			Assert.Equal(normalAtStart, normalAtHalf);
 		}
 
 		[Fact]
-		public void HudRows_SortByUrgency_WithStableEnabledOrderAndPlaceholderLast()
+		public void HudRows_SortByUrgency_WithStableEnabledAndCreatedOrder_AndSinglePlaceholderWhenIdle()
 		{
 			CycleTaskConfig tied = MultiTemplateConfig();
 			tied.FindRun(CycleTaskDefaults.CompactTemplateId)[0].TargetCycle = 10;
@@ -561,19 +570,28 @@ namespace OniPlus.Tests
 			CycleTaskConfig placeholder = MultiTemplateConfig();
 			foreach (CycleTaskItem task in placeholder.FindRun(CycleTaskDefaults.StandardTemplateId))
 				task.Status = CycleTaskStatus.Completed;
+			List<CycleHudRow> partialRows = CycleTaskCalculator.BuildHudRows(placeholder, 6);
+			Assert.Equal(4, partialRows.Count);
+			Assert.All(partialRows, row =>
+			{
+				Assert.Equal(CycleTaskDefaults.CompactTemplateId, row.TemplateId);
+				Assert.False(row.IsPlaceholder);
+			});
+
+			foreach (CycleTaskItem task in placeholder.FindRun(CycleTaskDefaults.CompactTemplateId))
+				task.Status = CycleTaskStatus.Completed;
 			List<CycleHudRow> placeholderRows = CycleTaskCalculator.BuildHudRows(placeholder, 6);
-			Assert.Equal(2, placeholderRows.Count);
-			Assert.Equal(CycleTaskDefaults.CompactTemplateId, placeholderRows[0].TemplateId);
-			Assert.False(placeholderRows[0].IsPlaceholder);
-			Assert.Equal(CycleTaskDefaults.StandardTemplateId, placeholderRows[1].TemplateId);
-			Assert.True(placeholderRows[1].IsPlaceholder);
-			Assert.False(placeholderRows[1].HasPending);
-			Assert.Null(placeholderRows[1].Display);
-			Assert.Equal("无待办", CycleTaskCalculator.BuildHudRowTitle(placeholderRows[1], 2));
+			Assert.Single(placeholderRows);
+			Assert.True(placeholderRows[0].IsPlaceholder);
+			Assert.False(placeholderRows[0].HasPending);
+			Assert.Null(placeholderRows[0].Display);
+			Assert.Equal("无待办", CycleTaskCalculator.BuildHudRowTitle(placeholderRows[0], 2));
+			Assert.Equal("空闲", CycleTaskCalculator.BuildHudRowCountdownText(placeholderRows[0]));
+			Assert.Equal("—", placeholderRows[0].LeftColumnText);
 		}
 
 		[Fact]
-		public void HudRows_ShowAtMostFiveTemplates_AndAllEnabledBoardsRemainAvailable()
+		public void HudRows_ShowAtMostFivePendingTasks_AndAllEnabledBoardsRemainAvailable()
 		{
 			CycleTaskConfig config = MultiTemplateConfig();
 			for (int i = 0; i < 4; i++)
@@ -600,6 +618,94 @@ namespace OniPlus.Tests
 		}
 
 		[Fact]
+		public void SingleTemplate_TwoPendingTasks_RenderTwoStackedRows()
+		{
+			CycleTaskConfig config = SingleTemplateConfig(
+				Task(85, 13, "task-7", CycleTaskDefaults.EnergyCategoryId, "主星任务"),
+				Task(85, 14, "task-8", CycleTaskDefaults.SurvivalCategoryId, "副星任务"));
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 80);
+			Assert.Equal(2, rows.Count);
+			Assert.Equal("task-7", rows[0].TaskId);
+			Assert.Equal("task-8", rows[1].TaskId);
+			Assert.Equal(0, rows[0].RowIndex);
+			Assert.Equal(1, rows[1].RowIndex);
+			Assert.Equal("能源工业", rows[0].LeftColumnText);
+			Assert.Equal("生存基建", rows[1].LeftColumnText);
+			Assert.Equal("剩 5 周期", CycleTaskCalculator.BuildHudRowCountdownText(rows[0]));
+			Assert.Equal("剩 5 周期", CycleTaskCalculator.BuildHudRowCountdownText(rows[1]));
+			Assert.Equal(rows[0].Display.Color, CycleCountdownHudPalette.CapsuleRowBackground(rows[0], 0.0));
+			Assert.Equal(rows[1].Display.Color, CycleCountdownHudPalette.CapsuleRowBackground(rows[1], 0.0));
+			Assert.Equal(55f, CycleCountdownHudLayout.CapsuleStackHeight(2), 3);
+			Assert.Equal(0f, CycleCountdownHudLayout.CapsuleRowTopOffset(rows[0].RowIndex), 3);
+			Assert.Equal(-29f, -CycleCountdownHudLayout.CapsuleRowTopOffset(rows[1].RowIndex), 3);
+		}
+
+		[Fact]
+		public void MultipleEnabledTemplates_MergePendingRowsByUrgency()
+		{
+			CycleTaskConfig config = MultiTemplateConfig();
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 6);
+			Assert.Equal(5, rows.Count);
+			Assert.Equal(new[]
+			{
+				CycleTaskDefaults.StandardTemplateId,
+				CycleTaskDefaults.CompactTemplateId,
+				CycleTaskDefaults.StandardTemplateId,
+				CycleTaskDefaults.CompactTemplateId,
+				CycleTaskDefaults.StandardTemplateId
+			}, rows.ConvertAll(row => row.TemplateId).ToArray());
+			Assert.Equal(new[] { 4, 9, 24, 29, 44 }, rows.ConvertAll(row => row.Remaining).ToArray());
+			Assert.Equal("标准开荒", rows[0].LeftColumnText);
+			Assert.Equal("紧凑速通", rows[1].LeftColumnText);
+			Assert.Equal("标准开荒", rows[2].LeftColumnText);
+		}
+
+		[Fact]
+		public void HudRows_RecomputeAfterSnoozeSkipAndComplete_ThenShowIdlePlaceholder()
+		{
+			CycleTaskItem energy = Task(10, 1, "task-a", CycleTaskDefaults.EnergyCategoryId, "能源任务");
+			CycleTaskItem survival = Task(12, 2, "task-b", CycleTaskDefaults.SurvivalCategoryId, "生存任务");
+			CycleTaskItem thermal = Task(14, 3, "task-c", CycleTaskDefaults.ThermalCategoryId, "控温任务");
+			CycleTaskConfig config = SingleTemplateConfig(energy, survival, thermal);
+
+			List<CycleHudRow> overdueRows = CycleTaskCalculator.BuildHudRows(config, 11);
+			Assert.Equal(new[] { "task-a", "task-b", "task-c" }, overdueRows.ConvertAll(row => row.TaskId).ToArray());
+			Assert.True(overdueRows[0].IsOverdue);
+			Assert.Equal(CycleTaskCalculator.OverdueRed,
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRows[0], 0.0));
+			Assert.Equal(overdueRows[1].Display.Color,
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRows[1], 0.0));
+			Assert.NotEqual(CycleTaskCalculator.OverdueRed,
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRows[1], 0.0));
+			Assert.NotEqual(
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRows[1], 0.0),
+				CycleCountdownHudPalette.CapsuleRowBackground(overdueRows[2], 0.0));
+
+			energy.TargetCycle = CycleTaskCalculator.SnoozeTarget(energy.TargetCycle, 11);
+			energy.SpanStartCycle = energy.TargetCycle - CycleTaskCalculator.SnoozeStep;
+			energy.Span = CycleTaskCalculator.SnoozeStep;
+			energy.SnoozeCount++;
+			List<CycleHudRow> snoozedRows = CycleTaskCalculator.BuildHudRows(config, 11);
+			Assert.Equal(16, energy.TargetCycle);
+			Assert.Equal(new[] { "task-b", "task-c", "task-a" }, snoozedRows.ConvertAll(row => row.TaskId).ToArray());
+			Assert.Equal(new[] { 1, 3, 5 }, snoozedRows.ConvertAll(row => row.Remaining).ToArray());
+			Assert.All(snoozedRows, row => Assert.False(row.IsOverdue));
+			Assert.Equal(snoozedRows[2].Display.Color, CycleCountdownHudPalette.CapsuleRowBackground(snoozedRows[2], 0.0));
+
+			survival.Status = CycleTaskStatus.Skipped;
+			List<CycleHudRow> skippedRows = CycleTaskCalculator.BuildHudRows(config, 11);
+			Assert.Equal(new[] { "task-c", "task-a" }, skippedRows.ConvertAll(row => row.TaskId).ToArray());
+
+			foreach (CycleTaskItem task in config.TemplateRuns[CycleTaskDefaults.BlankTemplateId])
+				task.Status = CycleTaskStatus.Completed;
+			List<CycleHudRow> idleRows = CycleTaskCalculator.BuildHudRows(config, 11);
+			Assert.Single(idleRows);
+			Assert.True(idleRows[0].IsPlaceholder);
+			Assert.Equal("空闲", CycleTaskCalculator.BuildHudRowCountdownText(idleRows[0]));
+			Assert.Equal("无待办", CycleTaskCalculator.BuildHudRowTitle(idleRows[0], 1));
+		}
+
+		[Fact]
 		public void ShortTemplateNames_AndHudAndDropdownTitlePrefixes_AreCondensedOnlyForMultipleTemplates()
 		{
 			Assert.Equal("主星", CycleTaskCalculator.ShortTemplateName("主星任务"));
@@ -614,12 +720,16 @@ namespace OniPlus.Tests
 			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 10);
 			Assert.Equal("主星", rows[0].ShortName);
 			Assert.Equal("副星", rows[1].ShortName);
+			Assert.Equal("主星", rows[0].LeftColumnText);
+			Assert.Equal("副星", rows[1].LeftColumnText);
 			Assert.Equal("主星·" + rows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[0], 2));
 			Assert.Equal(rows[1].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[1], 2));
 
 			CycleTaskConfig single = CycleTaskDefaults.CreateDefaultConfig();
 			List<CycleHudRow> singleRows = CycleTaskCalculator.BuildHudRows(single, 4);
 			Assert.Equal(singleRows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(singleRows[0], 1));
+			Assert.Equal("生存基建", singleRows[0].LeftColumnText);
+			Assert.Equal("能源工业", singleRows[1].LeftColumnText);
 
 			List<CycleTemplateTaskDisplay> overdue = CycleTaskCalculator.CollectOverdueTemplateTasks(config, 15);
 			Assert.Equal(2, overdue.Count);

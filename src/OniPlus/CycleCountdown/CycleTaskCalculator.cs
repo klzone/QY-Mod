@@ -289,26 +289,42 @@ namespace OniPlus.CycleCountdown
 			for (int i = 0; i < boards.Count; i++)
 			{
 				CycleTemplateBoard templateBoard = boards[i];
-				CycleTaskDisplay display = templateBoard.Board != null ? templateBoard.Board.NearestPending : null;
-				rows.Add(new CycleHudRow
+				if (templateBoard.Board == null)
+					continue;
+				for (int j = 0; j < templateBoard.Board.Tasks.Count; j++)
 				{
-					TemplateId = templateBoard.TemplateId,
-					TemplateName = templateBoard.TemplateName,
-					ShortName = templateBoard.ShortName,
-					EnabledOrder = templateBoard.EnabledOrder,
-					Board = templateBoard.Board,
-					Display = display,
-					HasPending = display != null,
-					IsPlaceholder = display == null,
-					IsOverdue = display != null && display.IsOverdue,
-					Remaining = display != null ? display.Remaining : int.MaxValue
-				});
+					CycleTaskDisplay display = templateBoard.Board.Tasks[j];
+					if (display == null || !display.IsPending || display.Task == null)
+						continue;
+					CycleCategory category = config != null ? config.FindCategory(display.Task.CategoryId) : null;
+					string categoryShort = category != null && !string.IsNullOrEmpty(category.ShortLabel)
+						? category.ShortLabel : "未分类";
+					string leftColumn = boards.Count > 1 ? templateBoard.ShortName : categoryShort;
+					rows.Add(new CycleHudRow
+					{
+						TemplateId = templateBoard.TemplateId,
+						TemplateName = templateBoard.TemplateName,
+						ShortName = templateBoard.ShortName,
+						TaskId = display.Task.Id ?? string.Empty,
+						CategoryShortName = categoryShort,
+						LeftColumnText = leftColumn,
+						EnabledOrder = templateBoard.EnabledOrder,
+						Board = templateBoard.Board,
+						Display = display,
+						HasPending = true,
+						IsPlaceholder = false,
+						IsOverdue = display.IsOverdue,
+						Remaining = display.Remaining
+					});
+				}
 			}
 			if (rows.Count == 0)
 			{
 				rows.Add(new CycleHudRow
 				{
 					ShortName = "—",
+					CategoryShortName = "未分类",
+					LeftColumnText = "—",
 					HasPending = false,
 					IsPlaceholder = true,
 					Remaining = int.MaxValue
@@ -334,8 +350,24 @@ namespace OniPlus.CycleCountdown
 				int byRemaining = left.Remaining.CompareTo(right.Remaining);
 				if (byRemaining != 0)
 					return byRemaining;
+				int byEnabled = left.EnabledOrder.CompareTo(right.EnabledOrder);
+				if (byEnabled != 0)
+					return byEnabled;
+				int leftCreated = left.Display != null && left.Display.Task != null ? left.Display.Task.CreatedOrder : int.MaxValue;
+				int rightCreated = right.Display != null && right.Display.Task != null ? right.Display.Task.CreatedOrder : int.MaxValue;
+				int byCreated = leftCreated.CompareTo(rightCreated);
+				if (byCreated != 0)
+					return byCreated;
+				int leftTarget = left.Display != null ? left.Display.TargetCycle : int.MaxValue;
+				int rightTarget = right.Display != null ? right.Display.TargetCycle : int.MaxValue;
+				int byTarget = leftTarget.CompareTo(rightTarget);
+				if (byTarget != 0)
+					return byTarget;
 			}
-			return left.EnabledOrder.CompareTo(right.EnabledOrder);
+			int byTemplate = string.CompareOrdinal(left.TemplateId ?? string.Empty, right.TemplateId ?? string.Empty);
+			if (byTemplate != 0)
+				return byTemplate;
+			return string.CompareOrdinal(left.TaskId ?? string.Empty, right.TaskId ?? string.Empty);
 		}
 
 		internal static string BuildHudRowTitle(CycleHudRow row, int enabledTemplateCount)
@@ -459,6 +491,16 @@ namespace OniPlus.CycleCountdown
 			if (nearest.IsOverdue)
 				return "到期 0";
 			return "剩 " + nearest.Remaining + " 周期";
+		}
+
+		/// <summary>Per-row capsule countdown; each aggregated pending task uses its own display.</summary>
+		internal static string BuildHudRowCountdownText(CycleHudRow row)
+		{
+			if (row == null || !row.HasPending || row.Display == null)
+				return "空闲";
+			if (row.Display.IsOverdue || row.IsOverdue)
+				return "到期 0";
+			return "剩 " + row.Display.Remaining + " 周期";
 		}
 
 		/// <summary>

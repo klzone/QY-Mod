@@ -50,6 +50,9 @@ namespace OniPlus.CycleCountdown
 		internal const float CapsuleBadgeWidth = 78f;
 		internal const float CapsuleBadgeVerticalInset = 1f;
 		internal const float CapsuleBadgeGap = 4f;
+		// Dedicated HUD Canvas keeps the top capsule above transient overlay siblings
+		// while modal screens suppress its Canvas/raycaster explicitly.
+		internal const int HudCanvasSortingOrder = 100;
 		internal const float CapsuleBadgeTextInsetX = 2f;
 		internal const float CapsuleTitleVerticalInset = 1f;
 		internal const int CapsuleClockFontSize = 11;
