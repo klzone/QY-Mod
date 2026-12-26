@@ -58,12 +58,21 @@ namespace OniPlus.CycleCountdown
 		private TextMeshProUGUI statusLabel;
 		private TextMeshProUGUI footerLabel;
 		private Button hudToggleButton;
+		private Button hudRefreshButton;
 		private Button submitButton;
 		private Button cancelEditButton;
 		private Button prevTemplateButton;
 		private Button nextTemplateButton;
 
 		internal static bool IsOpen => IsRuntimeOpen(Instance);
+
+		internal static void RebindHud(CycleCountdownHud hud)
+		{
+			CycleCountdownSettingsScreen screen = Instance;
+			if (screen == null || screen.cleanedUp)
+				return;
+			screen.hud = hud;
+		}
 
 		private static bool IsRuntimeOpen(CycleCountdownSettingsScreen screen)
 		{
@@ -317,6 +326,7 @@ namespace OniPlus.CycleCountdown
 			statusLabel = null;
 			footerLabel = null;
 			hudToggleButton = null;
+			hudRefreshButton = null;
 			submitButton = null;
 			cancelEditButton = null;
 			prevTemplateButton = null;
@@ -605,8 +615,39 @@ namespace OniPlus.CycleCountdown
 				ShowError(StoreErrorOr("切换 HUD 显隐失败。"));
 				return;
 			}
+			if (CycleHudReloadPolicy.ShouldForceReload(false, nextVisible))
+			{
+				CycleCountdownHud rebuilt = CycleCountdownHud.ForceReloadHud();
+				if (rebuilt != null)
+					hud = rebuilt;
+				else
+					CycleCountdownHud.RecoverAfterHudToggle(nextVisible);
+				ApplySuccess("顶部倒计时 HUD 已开启并强制重建刷新。");
+				return;
+			}
 			CycleCountdownHud.RecoverAfterHudToggle(nextVisible);
-			ApplySuccess(nextVisible ? "顶部倒计时 HUD 已显示。" : "顶部倒计时 HUD 已隐藏；可在主面板「周期任务」重新打开设定。");
+			ApplySuccess("顶部倒计时 HUD 已隐藏；可在主面板「周期任务」重新打开设定。");
+		}
+
+		private void RefreshHudManually()
+		{
+			if (store == null || store.Config == null)
+				return;
+			if (!CycleHudReloadPolicy.ShouldForceReload(true, false))
+				return;
+			if (!store.Config.HudVisible && !store.SetHudVisible(true))
+			{
+				ShowError(StoreErrorOr("切换 HUD 显隐失败。"));
+				return;
+			}
+			CycleCountdownHud rebuilt = CycleCountdownHud.ForceReloadHud();
+			if (rebuilt == null)
+			{
+				ShowError("顶部倒计时 HUD 强制刷新失败，请稍后重试。");
+				return;
+			}
+			hud = rebuilt;
+			ApplySuccess("顶部倒计时 HUD 已强制重建刷新。");
 		}
 
 		private void CycleTemplate(int delta)

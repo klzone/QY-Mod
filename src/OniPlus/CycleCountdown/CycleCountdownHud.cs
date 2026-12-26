@@ -25,6 +25,10 @@ namespace OniPlus.CycleCountdown
 		private const float DefaultTopInset = 84f;
 
 		private static CycleCountdownHud Instance;
+		private static CycleTaskStore sessionStore;
+		private static CycleReminderPlanner sessionPlanner;
+		private static bool sessionInitialCheckDone;
+		private static bool sessionReminderDeferredForMain;
 
 		private RectTransform canvasRect;
 		private RectTransform hudRootRect;
@@ -73,6 +77,73 @@ namespace OniPlus.CycleCountdown
 					return lastDisplayCycle;
 				return CycleCountdownUiSupport.GetDisplayCycle();
 			}
+		}
+
+		internal static CycleCountdownHud CurrentInstance
+		{
+			get
+			{
+				CycleCountdownHud instance = Instance;
+				if (ReferenceEquals(instance, null) || instance == null || instance.cleanedUp)
+					return null;
+				return instance;
+			}
+		}
+
+		internal bool IsHudVisibleConfigured
+		{
+			get { return store != null && store.Config != null && store.Config.HudVisible; }
+		}
+
+		internal bool IsReloadBusy
+		{
+			get
+			{
+				return CycleHudReloadPolicy.IsReloadBusy(capsulePressing, hover.IsOpen, IsExplicitModalState());
+			}
+		}
+
+		internal static CycleHudHealthSnapshot CaptureHealthSnapshot()
+		{
+			var snapshot = new CycleHudHealthSnapshot();
+			CycleCountdownHud instance = CurrentInstance;
+			if (instance == null)
+				return snapshot;
+			snapshot.InstanceAlive = true;
+			try
+			{
+				snapshot.RootAlive = instance.hudRootRect != null && instance.hudRootRect.gameObject != null;
+				snapshot.RootActiveInHierarchy = snapshot.RootAlive && instance.hudRootRect.gameObject.activeInHierarchy;
+				snapshot.CapsuleAlive = instance.capsuleRect != null && instance.capsuleRect.gameObject != null;
+				snapshot.CapsuleActiveInHierarchy = snapshot.CapsuleAlive && instance.capsuleRect.gameObject.activeInHierarchy;
+				snapshot.CanvasAlive = instance.hudCanvas != null;
+				snapshot.CanvasEnabled = snapshot.CanvasAlive
+					&& (!(instance.hudCanvas is Behaviour canvasBehaviour) || canvasBehaviour.enabled);
+				snapshot.RaycasterAlive = instance.hudRaycaster != null;
+				snapshot.DriverAlive = instance.driver != null && instance.driver.gameObject != null;
+				if (snapshot.RootAlive)
+				{
+					Vector3 rootScale = instance.hudRootRect.localScale;
+					snapshot.RootScaleX = rootScale.x;
+					snapshot.RootScaleY = rootScale.y;
+					snapshot.RootScaleZ = rootScale.z;
+				}
+				if (snapshot.CapsuleAlive)
+				{
+					Rect capsuleRectSize = instance.capsuleRect.rect;
+					snapshot.CapsuleWidth = capsuleRectSize.width;
+					snapshot.CapsuleHeight = capsuleRectSize.height;
+					Vector3 capsuleScale = instance.capsuleRect.localScale;
+					snapshot.CapsuleScaleX = capsuleScale.x;
+					snapshot.CapsuleScaleY = capsuleScale.y;
+					snapshot.CapsuleScaleZ = capsuleScale.z;
+				}
+			}
+			catch
+			{
+				snapshot.InstanceAlive = false;
+			}
+			return snapshot;
 		}
 
 		internal static void EnsureCreated()
@@ -167,6 +238,106 @@ namespace OniPlus.CycleCountdown
 				instance.driver != null && instance.driver.gameObject != null);
 		}
 
+		/// <summary>
+		/// Destroys the current HUD hierarchy, Canvas, raycaster, rows, dropdown and
+		/// update driver, then rebuilds everything from scratch under
+		/// GameScreenManager.ssOverlayCanvas. The active session store and reminder
+		/// planner are carried across so task progress and already-handled cycle
+		/// reminders are never reset or replayed.
+		/// </summary>
+		internal static CycleCountdownHud ForceReloadHud()
+		{
+			return ForceReloadHud("manual");
+		}
+
+		internal static CycleCountdownHud ForceReloadHud(string reason)
+		{
+			GameObject go = null;
+			GameObject driverGo = null;
+			CycleCountdownHudUpdateDriver createdDriver = null;
+			CycleCountdownHud created = null;
+			try
+			{
+				if (Game.Instance == null)
+					return null;
+				CycleCountdownHud old = Instance;
+				CycleTaskStore carriedStore = old != null ? old.store : sessionStore;
+				CycleReminderPlanner carriedPlanner = old != null ? old.planner : sessionPlanner;
+				bool carriedInitialCheckDone = old != null ? old.initialCheckDone : sessionInitialCheckDone;
+				bool carriedReminderDeferredForMain = old != null ? old.reminderDeferredForMain : sessionReminderDeferredForMain;
+				Instance = null;
+				if (old != null)
+				{
+					try { old.DetachForReload(); }
+					catch (Exception ex) { Debug.LogWarning("[OniPlus] CycleCountdown HUD old instance detach warning: " + ex.Message); }
+				}
+				GameScreenManager manager = GameScreenManager.Instance;
+				if (manager == null || manager.ssOverlayCanvas == null)
+				{
+					Debug.LogWarning("[OniPlus] CycleCountdown HUD rebuild skipped: overlay canvas unavailable.");
+					return null;
+				}
+				RectTransform canvas = manager.ssOverlayCanvas.GetComponent<RectTransform>();
+				if (canvas == null)
+					return null;
+				driverGo = new GameObject("OniPlusCycleCountdownHudDriver", typeof(RectTransform));
+				driverGo.transform.SetParent(manager.ssOverlayCanvas.transform, false);
+				createdDriver = driverGo.AddComponent<CycleCountdownHudUpdateDriver>();
+				go = new GameObject("OniPlusCycleCountdownHud", typeof(RectTransform));
+				int uiLayer = UiComponents.GetUiLayer();
+				if (uiLayer >= 0)
+					go.layer = uiLayer;
+				go.transform.SetParent(manager.ssOverlayCanvas.transform, false);
+				RectTransform hudRoot = go.GetComponent<RectTransform>();
+				hudRoot.localScale = Vector3.one;
+				hudRoot.anchorMin = Vector2.zero;
+				hudRoot.anchorMax = Vector2.one;
+				hudRoot.offsetMin = Vector2.zero;
+				hudRoot.offsetMax = Vector2.zero;
+				go.transform.SetAsLastSibling();
+				GraphicRaycaster raycaster = go.AddComponent<GraphicRaycaster>();
+				created = go.AddComponent<CycleCountdownHud>();
+				createdDriver.Owner = created;
+				created.Initialize(canvas, hudRoot, raycaster, createdDriver, carriedStore, carriedPlanner,
+					carriedInitialCheckDone, carriedReminderDeferredForMain);
+				created.initialized = true;
+				Instance = created;
+				try { CycleCountdownSettingsScreen.RebindHud(created); } catch { }
+				try { CycleCountdownDecisionDialog.RebindHud(created); } catch { }
+				try { CycleCountdownHudGuard.NotifyReloaded(); } catch { }
+				Debug.Log("[OniPlus] CycleCountdown HUD rebuilt (" + reason + "). Config="
+					+ (created.store != null ? created.store.FilePath : "n/a"));
+				return created;
+			}
+			catch (Exception ex)
+			{
+				if (ReferenceEquals(Instance, created))
+					Instance = null;
+				if (created != null)
+				{
+					created.initialized = false;
+					if (!created.cleanedUp)
+					{
+						created.cleanedUp = true;
+						try { created.CleanupInternal(); } catch { }
+					}
+					created.driver = null;
+				}
+				if (createdDriver != null)
+					createdDriver.Owner = null;
+				if (driverGo != null)
+				{
+					try { UnityEngine.Object.Destroy(driverGo); } catch { }
+				}
+				if (go != null)
+				{
+					try { UnityEngine.Object.Destroy(go); } catch { }
+				}
+				Debug.LogError("[OniPlus] CycleCountdown HUD rebuild failed: " + ex);
+				return null;
+			}
+		}
+
 		private static void ReleaseStaleInstance(CycleCountdownHud instance)
 		{
 			if (ReferenceEquals(Instance, instance))
@@ -203,6 +374,10 @@ namespace OniPlus.CycleCountdown
 			{
 				CycleCountdownHud instance = Instance;
 				Instance = null;
+				sessionStore = null;
+				sessionPlanner = null;
+				sessionInitialCheckDone = false;
+				sessionReminderDeferredForMain = false;
 				if (instance != null)
 				{
 					instance.cleanedUp = true;
@@ -280,13 +455,13 @@ namespace OniPlus.CycleCountdown
 					return;
 				if (CycleCountdownSettingsScreen.IsOpen || CycleCountdownDecisionDialog.IsOpen)
 					return;
-				instance.ApplyModalCanvasSuppression(IsExplicitModalState());
+				instance.ApplyModalCanvasSuppression();
 				if (!instance.reminderDeferredForMain)
 				{
 					instance.RecoverVisualState(true);
 					return;
 				}
-				instance.reminderDeferredForMain = false;
+				instance.SetReminderDeferredForMain(false);
 				instance.RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
 				instance.EvaluateCycle(false);
 				instance.RecoverVisualState(true);
@@ -329,15 +504,24 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
-		private void Initialize(RectTransform canvas, RectTransform hudRoot, GraphicRaycaster raycaster, CycleCountdownHudUpdateDriver updateDriver)
+		private void Initialize(RectTransform canvas, RectTransform hudRoot, GraphicRaycaster raycaster,
+			CycleCountdownHudUpdateDriver updateDriver, CycleTaskStore carriedStore = null,
+			CycleReminderPlanner carriedPlanner = null, bool carriedInitialCheckDone = false,
+			bool carriedReminderDeferredForMain = false)
 		{
 			canvasRect = canvas;
 			hudRootRect = hudRoot;
 			hudRaycaster = raycaster;
 			driver = updateDriver;
 			ConfigureHudCanvas();
-			store = CycleCountdownUiSupport.LoadStore();
-			planner = new CycleReminderPlanner();
+			store = carriedStore ?? sessionStore ?? CycleCountdownUiSupport.LoadStore();
+			planner = carriedPlanner ?? sessionPlanner ?? new CycleReminderPlanner();
+			initialCheckDone = carriedInitialCheckDone || sessionInitialCheckDone;
+			reminderDeferredForMain = carriedReminderDeferredForMain || sessionReminderDeferredForMain;
+			sessionStore = store;
+			sessionPlanner = planner;
+			sessionInitialCheckDone = initialCheckDone;
+			sessionReminderDeferredForMain = reminderDeferredForMain;
 			if (store.LoadedFromCorruptBackup)
 			{
 				Debug.LogWarning("[OniPlus] cycle-tasks.json was corrupt; backed up to '" + store.BackupFilePath
@@ -349,6 +533,7 @@ namespace OniPlus.CycleCountdown
 			lastDisplayCycle = CycleCountdownUiSupport.GetDisplayCycle();
 			RefreshBoard(lastDisplayCycle);
 			ApplyHudVisibility(store.Config.HudVisible);
+			ApplyModalCanvasSuppression();
 			UpdateCapsuleVisual();
 			UpdateClockLabel();
 			Debug.Log("[OniPlus] CycleCountdown HUD created. Config=" + store.FilePath);
@@ -431,24 +616,27 @@ namespace OniPlus.CycleCountdown
 				initialized = false;
 		}
 
-		private void ApplyModalCanvasSuppression(bool suppressed)
+		private void ApplyModalCanvasSuppression()
 		{
 			if (cleanedUp)
 				return;
 			EnsureRuntimeRoot();
-			bool enable = !suppressed;
+			bool nativeBlocked = IsNativeModalState();
+			bool oniPlusBlocked = IsOniPlusModalState();
+			bool canvasEnable = !nativeBlocked;
+			bool raycastEnable = !nativeBlocked && !oniPlusBlocked;
 			bool changed = false;
-			if (hudRaycaster != null && hudRaycaster.enabled != enable)
+			if (hudRaycaster != null && hudRaycaster.enabled != raycastEnable)
 			{
-				hudRaycaster.enabled = enable;
+				hudRaycaster.enabled = raycastEnable;
 				changed = true;
 			}
-			if (hudCanvas is Behaviour canvasBehaviour && canvasBehaviour.enabled != enable)
+			if (hudCanvas is Behaviour canvasBehaviour && canvasBehaviour.enabled != canvasEnable)
 			{
-				canvasBehaviour.enabled = enable;
+				canvasBehaviour.enabled = canvasEnable;
 				changed = true;
 			}
-			if (enable && changed)
+			if (canvasEnable && changed)
 				RecoverVisualState(true);
 		}
 
@@ -476,7 +664,7 @@ namespace OniPlus.CycleCountdown
 			if (capsuleRect == null || store.Config == null)
 				return;
 			ApplyHudVisibility(visible);
-			ApplyModalCanvasSuppression(IsExplicitModalState());
+			ApplyModalCanvasSuppression();
 			RecoverVisualState(true);
 		}
 
@@ -497,6 +685,21 @@ namespace OniPlus.CycleCountdown
 			{
 				Debug.LogError("[OniPlus] CycleCountdown HUD recovery after toggle failed: " + ex);
 			}
+		}
+
+		internal static bool IsNativeModalState()
+		{
+			PauseScreen pause = PauseScreen.Instance;
+			bool pauseActive = pause != null && pause.IsActive();
+			ManagementMenu management = ManagementMenu.Instance;
+			bool managementFullscreen = management != null && management.IsFullscreenUIActive();
+			return pauseActive || managementFullscreen;
+		}
+
+		private static bool IsOniPlusModalState()
+		{
+			return OniPlusMainScreen.IsPanelOpen || CycleCountdownSettingsScreen.IsOpen
+				|| CycleCountdownDecisionDialog.IsOpen;
 		}
 
 		private static bool IsExplicitModalState()
@@ -537,6 +740,7 @@ namespace OniPlus.CycleCountdown
 			try
 			{
 				initialCheckDone = true;
+				sessionInitialCheckDone = true;
 				RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
 				EvaluateCycle(false);
 			}
@@ -592,6 +796,40 @@ namespace OniPlus.CycleCountdown
 			canvasRect = null;
 		}
 
+		private void DetachForReload()
+		{
+			cleanedUp = true;
+			initialized = false;
+			CleanupInternal();
+			CycleCountdownHudUpdateDriver ownedDriver = driver;
+			driver = null;
+			if (ownedDriver != null)
+			{
+				ownedDriver.Owner = null;
+				try
+				{
+					if (ownedDriver.gameObject != null)
+						UnityEngine.Object.Destroy(ownedDriver.gameObject);
+				}
+				catch
+				{
+					// Best-effort cleanup of the HUD update driver during rebuild.
+				}
+			}
+			try
+			{
+				if (this != null && gameObject != null)
+				{
+					gameObject.SetActive(false);
+					UnityEngine.Object.Destroy(gameObject);
+				}
+			}
+			catch
+			{
+				// Best-effort cleanup of the old HUD root during rebuild.
+			}
+		}
+
 		private void OnDestroy()
 		{
 			if (Instance == this)
@@ -632,11 +870,12 @@ namespace OniPlus.CycleCountdown
 					return;
 				if (newDaySubscription < 0)
 					SubscribeNewDay();
-				ApplyModalCanvasSuppression(IsExplicitModalState());
+				ApplyModalCanvasSuppression();
 				int cycle = CycleCountdownUiSupport.GetDisplayCycle();
 				if (!initialCheckDone)
 				{
 					initialCheckDone = true;
+					sessionInitialCheckDone = true;
 					RefreshBoard(cycle);
 					EvaluateCycle(true);
 				}
@@ -873,15 +1112,21 @@ namespace OniPlus.CycleCountdown
 				return;
 			if (OniPlusMainScreen.IsPanelOpen)
 			{
-				reminderDeferredForMain = board.HasOverduePending;
+				SetReminderDeferredForMain(board.HasOverduePending);
 				UpdateCapsuleVisual();
 				return;
 			}
 			if (!board.HasOverduePending)
-				reminderDeferredForMain = false;
+				SetReminderDeferredForMain(false);
 			CycleReminderDecision decision = planner.OnCycleCheck(board, lastDisplayCycle, isInitialCheck);
 			ApplyReminderDecision(decision);
 			UpdateCapsuleVisual();
+		}
+
+		private void SetReminderDeferredForMain(bool value)
+		{
+			reminderDeferredForMain = value;
+			sessionReminderDeferredForMain = value;
 		}
 
 		private void ApplyReminderDecision(CycleReminderDecision decision)
@@ -926,7 +1171,7 @@ namespace OniPlus.CycleCountdown
 			if (CycleCountdownDecisionDialog.Open(this, store, planner))
 			{
 				planner.OnDecisionOpened();
-				ApplyModalCanvasSuppression(true);
+				ApplyModalCanvasSuppression();
 			}
 		}
 
@@ -955,13 +1200,13 @@ namespace OniPlus.CycleCountdown
 			if (CycleCountdownSettingsScreen.Open(this, store, planner))
 			{
 				planner.SetSettingsOpen(true);
-				ApplyModalCanvasSuppression(true);
+				ApplyModalCanvasSuppression();
 				RecoverVisualState(true);
 			}
 			else
 			{
 				planner.SetSettingsOpen(false);
-				ApplyModalCanvasSuppression(IsExplicitModalState());
+				ApplyModalCanvasSuppression();
 				RecoverVisualState(true);
 				Debug.LogWarning("[OniPlus] CycleCountdown settings screen could not be opened.");
 			}
@@ -975,8 +1220,8 @@ namespace OniPlus.CycleCountdown
 			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
 			planner.SetSettingsOpen(false);
 			planner.OnDecisionClosed(board);
-			reminderDeferredForMain = board != null && board.HasOverduePending;
-			ApplyModalCanvasSuppression(true);
+			SetReminderDeferredForMain(board != null && board.HasOverduePending);
+			ApplyModalCanvasSuppression();
 			RecoverVisualState(true);
 		}
 
@@ -992,12 +1237,12 @@ namespace OniPlus.CycleCountdown
 				if (reminderDeferredForMain && board != null && board.HasOverduePending && !planner.DecisionOpen
 					&& !CycleCountdownDecisionDialog.IsOpen && !OniPlusMainScreen.IsPanelOpen)
 				{
-					reminderDeferredForMain = false;
+					SetReminderDeferredForMain(false);
 					EvaluateCycle(false);
 				}
 				else if (planner.DecisionOpen || !board.HasOverduePending)
 				{
-					reminderDeferredForMain = false;
+					SetReminderDeferredForMain(false);
 				}
 			}
 			else
@@ -1005,7 +1250,7 @@ namespace OniPlus.CycleCountdown
 				planner.SetSettingsOpen(false);
 			}
 			UpdateCapsuleVisual();
-			ApplyModalCanvasSuppression(IsExplicitModalState());
+			ApplyModalCanvasSuppression();
 			RecoverVisualState(true);
 		}
 
@@ -1016,7 +1261,7 @@ namespace OniPlus.CycleCountdown
 			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
 			planner.OnDecisionClosed(board);
 			UpdateCapsuleVisual();
-			ApplyModalCanvasSuppression(IsExplicitModalState());
+			ApplyModalCanvasSuppression();
 			RecoverVisualState(true);
 		}
 

@@ -110,6 +110,7 @@ namespace OniPlus.Platform
 			{
 				OniPlusHudButton.EnsureCreated();
 				CycleCountdownHud.EnsureCreated();
+				CycleCountdownHudGuard.EnsureAttached();
 			}
 			catch (Exception ex)
 			{
@@ -127,6 +128,7 @@ namespace OniPlus.Platform
 			try
 			{
 				OniPlusHudButton.DestroyInstance();
+				CycleCountdownHudGuard.Detach();
 				CycleCountdownHud.DestroyInstance();
 				OniPlusPinnedImageOverlay.DestroyInstance();
 				BlueprintSchematicRenderer.ClearCache();

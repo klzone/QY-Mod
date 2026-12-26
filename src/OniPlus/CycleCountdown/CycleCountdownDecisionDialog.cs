@@ -55,6 +55,14 @@ namespace OniPlus.CycleCountdown
 
 		internal static bool IsOpen => IsRuntimeOpen(Instance);
 
+		internal static void RebindHud(CycleCountdownHud hud)
+		{
+			CycleCountdownDecisionDialog dialog = Instance;
+			if (dialog == null || dialog.cleanedUp)
+				return;
+			dialog.hud = hud;
+		}
+
 		private static bool IsRuntimeOpen(CycleCountdownDecisionDialog dialog)
 		{
 			if (ReferenceEquals(dialog, null) || dialog == null)

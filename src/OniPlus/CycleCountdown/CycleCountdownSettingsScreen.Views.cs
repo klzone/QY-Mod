@@ -78,6 +78,12 @@ namespace OniPlus.CycleCountdown
 			UiComponents.Layout(hudToggleButton.gameObject, minWidth: 86f, preferredWidth: 96f, flexibleWidth: 0f,
 				minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 
+			hudRefreshButton = UiComponents.CreateButton(header, "HudRefreshButton", "刷新HUD",
+				"强制销毁并重建顶部倒计时 HUD（保留任务进度与已处理提醒）", RefreshHudManually,
+				false, false, TextAlignmentOptions.Midline, 13);
+			UiComponents.Layout(hudRefreshButton.gameObject, minWidth: 78f, preferredWidth: 86f, flexibleWidth: 0f,
+				minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+
 			Button close = UiComponents.CreateButton(header, "CloseSettings", "×", "关闭设定（ESC）",
 				() => CloseScreen(true), false, false, TextAlignmentOptions.Midline, 20);
 			UiComponents.Layout(close.gameObject, minWidth: 42f, preferredWidth: 44f, flexibleWidth: 0f,
