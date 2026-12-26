@@ -18,22 +18,10 @@ namespace OniPlus.CycleCountdown
 	/// </summary>
 	internal sealed partial class CycleCountdownHud : MonoBehaviour
 	{
-		private const float CapsuleHeight = 22f;
-		private const float CapsuleMaxWidth = 270f;
-		private const float DropdownMaxWidth = 310f;
-		private const float DropdownMaxHeight = 192f;
 		private const float HoverGap = 5f;
 		private const float EdgeMargin = 8f;
 		private const float DragThresholdPx = 6f;
 		private const float DefaultTopInset = 84f;
-
-		private static readonly Color CapsuleTextColor = new Color(0.04f, 0.06f, 0.09f, 1f);
-		private static readonly Color RowNearestColor = new Color(0.18f, 0.23f, 0.32f, 0.98f);
-		private static readonly Color RowNormalColor = new Color(0.10f, 0.13f, 0.19f, 0.88f);
-		private static readonly Color PendingStatusColor = new Color(0.97f, 0.88f, 0.58f, 1f);
-		private static readonly Color CompletedStatusColor = new Color(0.50f, 0.86f, 0.62f, 1f);
-		private static readonly Color SkippedStatusColor = new Color(0.62f, 0.66f, 0.72f, 1f);
-		private static readonly Color BadgeTextColor = new Color(0.04f, 0.06f, 0.09f, 1f);
 
 		private static CycleCountdownHud Instance;
 
@@ -52,8 +40,8 @@ namespace OniPlus.CycleCountdown
 		private Rect capsuleHoverRect;
 		private Rect dropdownHoverRect;
 		private Rect bridgeHoverRect;
-		private float dropdownWidth = DropdownMaxWidth;
-		private float dropdownHeight = DropdownMaxHeight;
+		private float dropdownWidth = CycleCountdownHudLayout.DropdownMaxWidth;
+		private float dropdownHeight = CycleCountdownHudLayout.DropdownMaxHeight;
 		private readonly Vector3[] cornerBuffer = new Vector3[4];
 		private readonly List<RaycastResult> raycastResults = new List<RaycastResult>(8);
 		private readonly HoverCloseStateMachine hover = new HoverCloseStateMachine();
@@ -406,6 +394,7 @@ namespace OniPlus.CycleCountdown
 				UiComponents.FinalizeLayout(dropdownRoot, dropdownContent);
 				LayoutHud(true);
 			}
+			UpdateCapsuleVisual();
 			return board;
 		}
 
@@ -429,38 +418,31 @@ namespace OniPlus.CycleCountdown
 
 		private void UpdateCapsuleVisual()
 		{
-				if (capsuleImage == null || capsuleCountdownLabel == null || capsuleTitleLabel == null
-					|| store == null || store.Config == null || board == null)
+			if (capsuleImage == null || capsuleCountdownLabel == null || capsuleTitleLabel == null
+				|| store == null || store.Config == null || board == null)
 				return;
-			CycleRgb rgb;
-			if (!board.HasPending)
-				rgb = CycleTaskCalculator.NeutralColor;
-			else if (board.HasOverduePending)
-				rgb = CycleTaskCalculator.OverduePulseColor(Time.unscaledTime);
-			else
-				rgb = board.NearestPending != null ? board.NearestPending.Color : CycleTaskCalculator.NeutralColor;
-			capsuleImage.color = CycleCountdownUiSupport.ToColor(rgb, 0.96f);
-				float pulse = board.HasOverduePending
-					? (float)CycleTaskCalculator.OverduePulse01(Time.unscaledTime)
-					: 0f;
+			double now = Time.unscaledTime;
+			bool overdue = board.HasOverduePending;
+			float pulse = CycleCountdownHudPalette.CapsulePulse(board, now);
+			CycleRgb rgb = CycleCountdownHudPalette.CapsuleBackground(board, now);
+			capsuleImage.color = CycleCountdownUiSupport.ToColor(rgb, CycleCountdownHudPalette.CapsuleBackgroundAlpha);
 			if (capsuleOutline != null)
 			{
-					CycleRgb highlight = CycleRgb.Lerp(rgb, new CycleRgb(1f, 1f, 1f),
-						board.HasOverduePending ? 0.40f + 0.30f * pulse : 0.35f);
-				capsuleOutline.effectColor = CycleCountdownUiSupport.ToColor(highlight, 0.90f);
+				CycleRgb highlight = CycleCountdownHudPalette.CapsuleOutline(rgb, overdue, pulse);
+				capsuleOutline.effectColor = CycleCountdownUiSupport.ToColor(highlight, CycleCountdownHudPalette.CapsuleOutlineAlpha);
 			}
-				if (capsuleCountdownBadgeImage != null)
-				{
-					CycleRgb badgeRgb = CycleRgb.Lerp(new CycleRgb(0.04f, 0.06f, 0.09f), rgb,
-						board.HasOverduePending ? 0.20f + 0.22f * pulse : 0.10f);
-					capsuleCountdownBadgeImage.color = CycleCountdownUiSupport.ToColor(badgeRgb, 0.96f);
-				}
-				capsuleCountdownLabel.text = CycleTaskCalculator.BuildCapsuleCountdownText(board);
-				capsuleCountdownLabel.color = CycleCountdownUiSupport.ToColor(
-					CycleRgb.Lerp(rgb, new CycleRgb(1f, 1f, 1f),
-						board.HasOverduePending ? 0.40f + 0.40f * pulse : 0.62f), 1f);
-				capsuleTitleLabel.text = CycleTaskCalculator.BuildCapsuleTitle(board);
-				capsuleTitleLabel.color = CapsuleTextColor;
+			if (capsuleCountdownBadgeImage != null)
+			{
+				CycleRgb badgeRgb = CycleCountdownHudPalette.CapsuleBadgeBackground(rgb, overdue, pulse);
+				capsuleCountdownBadgeImage.color = CycleCountdownUiSupport.ToColor(
+					badgeRgb, CycleCountdownHudPalette.CapsuleBadgeBackgroundAlpha);
+			}
+			capsuleCountdownLabel.text = CycleTaskCalculator.BuildCapsuleCountdownText(board);
+			capsuleCountdownLabel.color = CycleCountdownUiSupport.ToColor(
+				CycleCountdownHudPalette.CapsuleBadgeForeground(rgb, overdue, pulse), 1f);
+			capsuleTitleLabel.text = CycleTaskCalculator.BuildCapsuleTitle(board);
+			capsuleTitleLabel.color = CycleCountdownUiSupport.ToColor(
+				CycleCountdownHudPalette.CapsuleTitleForeground(), 1f);
 		}
 
 		private void EvaluateCycle(bool isInitialCheck)
@@ -617,14 +599,16 @@ namespace OniPlus.CycleCountdown
 			float canvasH = canvasRect.rect.height;
 			if (canvasW < 2f || canvasH < 2f)
 				return;
-			float capsuleWidth = Mathf.Min(CapsuleMaxWidth, Mathf.Max(200f, canvasW - 48f));
-			if (Mathf.Abs(capsuleRect.sizeDelta.x - capsuleWidth) > 0.5f || Mathf.Abs(capsuleRect.sizeDelta.y - CapsuleHeight) > 0.5f)
-				capsuleRect.sizeDelta = new Vector2(capsuleWidth, CapsuleHeight);
+			CycleHudSize capsuleSize = CycleCountdownHudLayout.CapsuleSize(canvasW);
+			float capsuleWidth = capsuleSize.Width;
+			float capsuleHeight = capsuleSize.Height;
+			if (Mathf.Abs(capsuleRect.sizeDelta.x - capsuleWidth) > 0.5f || Mathf.Abs(capsuleRect.sizeDelta.y - capsuleHeight) > 0.5f)
+				capsuleRect.sizeDelta = new Vector2(capsuleWidth, capsuleHeight);
 
 			if (!capsulePressing)
 			{
 				float rangeX = Mathf.Max(1f, canvasW - capsuleWidth);
-				float rangeY = Mathf.Max(1f, canvasH - CapsuleHeight);
+				float rangeY = Mathf.Max(1f, canvasH - capsuleHeight);
 				Vector2 desired;
 				if (store.Config.HudHasCustomPosition)
 				{
@@ -633,10 +617,10 @@ namespace OniPlus.CycleCountdown
 				}
 				else
 				{
-					desired = new Vector2(rangeX * 0.5f, canvasH - ComputeTopInset(canvasH) - CapsuleHeight);
+					desired = new Vector2(rangeX * 0.5f, canvasH - ComputeTopInset(canvasH) - capsuleHeight);
 				}
 				desired.x = Mathf.Clamp(desired.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
-				desired.y = Mathf.Clamp(desired.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - CapsuleHeight - EdgeMargin));
+				desired.y = Mathf.Clamp(desired.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - capsuleHeight - EdgeMargin));
 				if (forceLayout || (capsuleRect.anchoredPosition - desired).sqrMagnitude > 0.01f)
 					capsuleRect.anchoredPosition = desired;
 			}
@@ -644,11 +628,11 @@ namespace OniPlus.CycleCountdown
 			{
 				Vector2 current = capsuleRect.anchoredPosition;
 				current.x = Mathf.Clamp(current.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
-				current.y = Mathf.Clamp(current.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - CapsuleHeight - EdgeMargin));
+				current.y = Mathf.Clamp(current.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - capsuleHeight - EdgeMargin));
 				capsuleRect.anchoredPosition = current;
 			}
 
-			capsuleHoverRect = new Rect(capsuleRect.anchoredPosition.x, capsuleRect.anchoredPosition.y, capsuleWidth, CapsuleHeight);
+			capsuleHoverRect = new Rect(capsuleRect.anchoredPosition.x, capsuleRect.anchoredPosition.y, capsuleWidth, capsuleHeight);
 			if (dropdownRoot != null && dropdownRoot.gameObject.activeSelf)
 				PlaceDropdown(canvasW, canvasH);
 		}
@@ -709,15 +693,15 @@ namespace OniPlus.CycleCountdown
 
 		private void PlaceDropdown(float canvasW, float canvasH)
 		{
-			float width = Mathf.Min(dropdownWidth, Mathf.Max(220f, canvasW - EdgeMargin * 2f));
-			float height = Mathf.Min(dropdownHeight, Mathf.Max(80f, canvasH - EdgeMargin * 2f));
+			float width = Mathf.Min(dropdownWidth, CycleCountdownHudLayout.DropdownWidth(canvasW));
+			float height = Mathf.Min(dropdownHeight, Mathf.Max(CycleCountdownHudLayout.DropdownMinHeight, canvasH - EdgeMargin * 2f));
 			float capX = capsuleRect.anchoredPosition.x;
 			float capY = capsuleRect.anchoredPosition.y;
 			float capW = capsuleRect.sizeDelta.x;
 			float x = Mathf.Clamp(capX + (capW - width) * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - width - EdgeMargin));
 			float belowY = capY - HoverGap - height;
 			bool below = belowY >= EdgeMargin;
-			float y = below ? belowY : Mathf.Clamp(capY + CapsuleHeight + HoverGap, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - height - EdgeMargin));
+			float y = below ? belowY : Mathf.Clamp(capY + CycleCountdownHudLayout.CapsuleHeight + HoverGap, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - height - EdgeMargin));
 			dropdownRoot.sizeDelta = new Vector2(width, height);
 			dropdownRoot.anchoredPosition = new Vector2(x, y);
 			dropdownHoverRect = new Rect(x, y, width, height);
@@ -731,7 +715,7 @@ namespace OniPlus.CycleCountdown
 				bridgeMinX = center - 20f;
 				bridgeMaxX = center + 20f;
 			}
-			float bridgeMinY = below ? y + height : capY + CapsuleHeight;
+			float bridgeMinY = below ? y + height : capY + CycleCountdownHudLayout.CapsuleHeight;
 			float bridgeMaxY = below ? capY : y;
 			if (bridgeMaxY < bridgeMinY)
 				bridgeMaxY = bridgeMinY;
@@ -911,9 +895,9 @@ namespace OniPlus.CycleCountdown
 			Vector2 localDelta = ScreenDeltaToLocal(delta);
 			Vector2 position = dragStartPosition + localDelta;
 			position.x = Mathf.Clamp(position.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
-			position.y = Mathf.Clamp(position.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - CapsuleHeight - EdgeMargin));
+			position.y = Mathf.Clamp(position.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - CycleCountdownHudLayout.CapsuleHeight - EdgeMargin));
 			capsuleRect.anchoredPosition = position;
-			capsuleHoverRect = new Rect(position.x, position.y, capsuleWidth, CapsuleHeight);
+			capsuleHoverRect = new Rect(position.x, position.y, capsuleWidth, CycleCountdownHudLayout.CapsuleHeight);
 		}
 
 		private void EndDrag()
@@ -946,7 +930,7 @@ namespace OniPlus.CycleCountdown
 			float canvasW = canvasRect.rect.width;
 			float canvasH = canvasRect.rect.height;
 			float rangeX = Mathf.Max(1f, canvasW - capsuleRect.sizeDelta.x);
-			float rangeY = Mathf.Max(1f, canvasH - CapsuleHeight);
+			float rangeY = Mathf.Max(1f, canvasH - CycleCountdownHudLayout.CapsuleHeight);
 			float nx = Mathf.Clamp01(capsuleRect.anchoredPosition.x / rangeX);
 			float ny = Mathf.Clamp01(capsuleRect.anchoredPosition.y / rangeY);
 			bool saved = store.SetHudPosition(nx, ny);

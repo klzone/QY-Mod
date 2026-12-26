@@ -17,6 +17,8 @@
     <Compile Include="../../src/OniPlus/CycleCountdown/CycleTaskCalculator.cs" Link="Linked/CycleTaskCalculator.cs" />
     <Compile Include="../../src/OniPlus/CycleCountdown/CycleTaskStore.cs" Link="Linked/CycleTaskStore.cs" />
     <Compile Include="../../src/OniPlus/CycleCountdown/CycleReminderPlanner.cs" Link="Linked/CycleReminderPlanner.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownHudLayout.cs" Link="Linked/CycleCountdownHudLayout.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownHudPalette.cs" Link="Linked/CycleCountdownHudPalette.cs" />
   </ItemGroup>
 
   <ItemGroup>
