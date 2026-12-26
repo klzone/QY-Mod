@@ -13,7 +13,7 @@ namespace OniPlus.CycleCountdown
 		internal const int SnoozeStep = 5;
 		internal const float UrgentUpperRatio = 0.20f;
 		internal const float WarningUpperRatio = 0.50f;
-		internal const float HoverCloseDelaySeconds = 1.0f;
+		internal const float HoverCloseDelaySeconds = 0.5f;
 		internal const double OverduePulsePeriodSeconds = 0.8;
 
 		// Red -> deep orange -> amber yellow -> safe teal as ratio rises from 0 to 1.
@@ -238,12 +238,55 @@ namespace OniPlus.CycleCountdown
 				label = category.ShortLabel;
 			return "[" + label + "] 剩 " + nearest.Remaining + " 周期 · " + nearest.Task.Title;
 		}
+
+		/// <summary>
+		/// Compact countdown badge text for the left side of the HUD capsule.
+		/// Overdue tasks collapse the displayed countdown to zero.
+		/// </summary>
+		internal static string BuildCapsuleCountdownText(CycleTaskBoard board)
+		{
+			if (board == null || board.NearestPending == null)
+				return "空闲";
+			CycleTaskDisplay nearest = board.NearestPending;
+			if (nearest.IsOverdue)
+				return "到期 0";
+			return "剩 " + nearest.Remaining + " 周期";
+		}
+
+		/// <summary>
+		/// Nearest pending task title shown on the right side of the HUD capsule.
+		/// </summary>
+		internal static string BuildCapsuleTitle(CycleTaskBoard board)
+		{
+			CycleTaskDisplay nearest = board != null ? board.NearestPending : null;
+			if (nearest == null || nearest.Task == null || string.IsNullOrEmpty(nearest.Task.Title))
+				return "无待办";
+			return nearest.Task.Title;
+		}
+
+		/// <summary>
+		/// Compact countdown text for one row in the hover dropdown. Finished tasks
+		/// show their final state and overdue pending tasks display zero.
+		/// </summary>
+		internal static string BuildDropdownCountdownText(CycleTaskDisplay display)
+		{
+			if (display == null)
+				return "—";
+			if (!display.IsPending)
+			{
+				bool completed = display.Task != null && display.Task.Status == CycleTaskStatus.Completed;
+				return completed ? "已完成" : "已跳过";
+			}
+			if (display.IsOverdue)
+				return "到期 0";
+			return "剩 " + display.Remaining + " 周期";
+		}
 	}
 
 	/// <summary>
 	/// Pure hover state machine for the capsule + bridge + dropdown hover region.
 	/// Callers must feed Time.unscaledDeltaTime and treat the capsule, bridge and
-	/// dropdown union as <c>insideAnyRegion</c>. Leaving starts a 1.0s countdown;
+	/// dropdown union as <c>insideAnyRegion</c>. Leaving starts a 0.5s countdown;
 	/// returning inside at any time cancels it immediately.
 	/// </summary>
 	internal sealed class HoverCloseStateMachine

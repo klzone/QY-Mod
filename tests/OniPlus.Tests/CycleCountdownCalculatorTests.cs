@@ -375,9 +375,11 @@ namespace OniPlus.Tests
 		}
 
 		[Fact]
-		public void HoverStateMachine_StaysOpenWhileInsideBridge_AndClosesAfterOneSecondAway()
+		public void HoverStateMachine_StaysOpenWhileInsideBridge_AndClosesAfterHalfSecondAway()
 		{
 			var machine = new HoverCloseStateMachine();
+			Assert.Equal(0.5f, CycleTaskCalculator.HoverCloseDelaySeconds, 4);
+			Assert.Equal(0.5f, machine.CloseDelaySeconds, 4);
 			Assert.True(machine.Enter());
 			Assert.False(machine.Enter());
 			Assert.True(machine.IsOpen);
@@ -387,20 +389,19 @@ namespace OniPlus.Tests
 			Assert.True(machine.IsOpen);
 			Assert.Equal(0f, machine.ElapsedAway);
 
-			Assert.False(machine.Tick(false, 0.4f));
+			Assert.False(machine.Tick(false, 0.49f));
 			Assert.True(machine.IsClosePending);
-			Assert.Equal(0.4f, machine.ElapsedAway, 4);
-			Assert.Equal(0.6f, machine.RemainingDelay, 4);
+			Assert.Equal(0.49f, machine.ElapsedAway, 4);
+			Assert.Equal(0.01f, machine.RemainingDelay, 4);
 
-			// Returning to the bridge within the 1s window cancels the close timer.
+			// Returning to the bridge within the 0.5s window cancels the close timer.
 			Assert.False(machine.Tick(true, 0.1f));
 			Assert.True(machine.IsOpen);
 			Assert.False(machine.IsClosePending);
 			Assert.Equal(0f, machine.ElapsedAway);
+			Assert.Equal(0.5f, machine.RemainingDelay, 4);
 
-			Assert.False(machine.Tick(false, 0.6f));
-			Assert.True(machine.IsOpen);
-			Assert.False(machine.Tick(false, 0.39f));
+			Assert.False(machine.Tick(false, 0.49f));
 			Assert.True(machine.IsOpen);
 			Assert.True(machine.Tick(false, 0.01f));
 			Assert.False(machine.IsOpen);
@@ -415,7 +416,7 @@ namespace OniPlus.Tests
 			var machine = new HoverCloseStateMachine();
 			machine.Enter();
 			// Caller supplies Time.unscaledDeltaTime, which keeps flowing at timeScale 0.
-			float[] unscaledDeltas = { 0.25f, 0.25f, 0.25f, 0.25f };
+			float[] unscaledDeltas = { 0.2f, 0.2f, 0.1f };
 			bool closed = false;
 			foreach (float delta in unscaledDeltas)
 				closed |= machine.Tick(false, delta);
@@ -423,7 +424,7 @@ namespace OniPlus.Tests
 			Assert.False(machine.IsOpen);
 
 			machine.Enter();
-			Assert.False(machine.Tick(false, 0.9f));
+			Assert.False(machine.Tick(false, 0.4f));
 			Assert.True(machine.Tick(false, 0.1f));
 			Assert.False(machine.IsOpen);
 
@@ -444,6 +445,32 @@ namespace OniPlus.Tests
 			Assert.False(machine.Tick(false, float.NaN));
 			Assert.Equal(0f, machine.ElapsedAway);
 			Assert.True(machine.IsOpen);
+		}
+
+		[Fact]
+		public void CompactCapsuleAndDropdownLabels_ReflectCountdownAndNearestTask()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			CycleTaskBoard pending = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 4);
+			Assert.Equal("剩 6 周期", CycleTaskCalculator.BuildCapsuleCountdownText(pending));
+			Assert.Equal(pending.NearestPending.Task.Title, CycleTaskCalculator.BuildCapsuleTitle(pending));
+			Assert.Equal("剩 6 周期", CycleTaskCalculator.BuildDropdownCountdownText(pending.NearestPending));
+
+			CycleTaskBoard overdue = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 10);
+			Assert.Equal("到期 0", CycleTaskCalculator.BuildCapsuleCountdownText(overdue));
+			Assert.Equal("到期 0", CycleTaskCalculator.BuildDropdownCountdownText(overdue.NearestPending));
+
+			foreach (CycleTaskItem task in config.ActiveTasks)
+				task.Status = CycleTaskStatus.Completed;
+			CycleTaskBoard done = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 1);
+			Assert.Equal("空闲", CycleTaskCalculator.BuildCapsuleCountdownText(done));
+			Assert.Equal("无待办", CycleTaskCalculator.BuildCapsuleTitle(done));
+			Assert.Equal("已完成", CycleTaskCalculator.BuildDropdownCountdownText(done.Tasks[0]));
+
+			config.ActiveTasks[0].Status = CycleTaskStatus.Skipped;
+			CycleTaskBoard skipped = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 1);
+			Assert.Equal("已跳过", CycleTaskCalculator.BuildDropdownCountdownText(skipped.Tasks[0]));
+			Assert.Equal("—", CycleTaskCalculator.BuildDropdownCountdownText(null));
 		}
 
 		[Fact]

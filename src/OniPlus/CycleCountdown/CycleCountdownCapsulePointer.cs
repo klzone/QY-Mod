@@ -4,9 +4,9 @@ using UnityEngine.EventSystems;
 namespace OniPlus.CycleCountdown
 {
 	/// <summary>
-	/// UGUI pointer bridge for the countdown capsule. All press, drag and release
-	/// input is routed through EventSystem so the capsule consumes the event
-	/// before underlying world or toolbar input.
+	/// UGUI pointer bridge for the countdown capsule. Left-button press, drag,
+	/// and release are routed through EventSystem so the capsule consumes the
+	/// pointer before underlying world or toolbar input.
 	/// </summary>
 	internal sealed class CycleCountdownCapsulePointer : MonoBehaviour,
 		IPointerDownHandler, IDragHandler, IPointerUpHandler

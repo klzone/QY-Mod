@@ -16,14 +16,14 @@ namespace OniPlus.CycleCountdown
 	internal sealed class CycleCountdownDecisionDialog : KScreen
 	{
 		private const float ScreenSortKey = 320f;
-		private const int RootPadding = 14;
-		private const float RowHeight = 96f;
-		private const float WindowWidthFactor = 0.64f;
-		private const float WindowMinWidth = 640f;
-		private const float WindowMaxWidth = 840f;
-		private const float WindowMinHeight = 360f;
-		private const float WindowMaxHeight = 720f;
-		private const float ButtonsWidth = 256f;
+		private const int RootPadding = 10;
+		private const float RowHeight = 76f;
+		private const float WindowWidthFactor = 0.50f;
+		private const float WindowMinWidth = 600f;
+		private const float WindowMaxWidth = 720f;
+		private const float WindowMinHeight = 300f;
+		private const float WindowMaxHeight = 600f;
+		private const float ButtonsWidth = 210f;
 
 		private static readonly Color RowBackColor = new Color(0.16f, 0.08f, 0.09f, 0.94f);
 		private static readonly Color BorderColor = new Color(0.95f, 0.36f, 0.28f, 0.95f);
@@ -94,7 +94,7 @@ namespace OniPlus.CycleCountdown
 				float canvasWidth = canvasRect != null && canvasRect.rect.width > 1f ? canvasRect.rect.width : 1920f;
 				float canvasHeight = canvasRect != null && canvasRect.rect.height > 1f ? canvasRect.rect.height : 1080f;
 				float width = Mathf.Clamp(canvasWidth * WindowWidthFactor, WindowMinWidth, WindowMaxWidth);
-				float height = Mathf.Clamp(176f + overdue.Count * RowHeight, WindowMinHeight,
+				float height = Mathf.Clamp(140f + overdue.Count * RowHeight, WindowMinHeight,
 					Mathf.Min(WindowMaxHeight, Mathf.Max(WindowMinHeight, canvasHeight - 80f)));
 				rect.sizeDelta = new Vector2(width, height);
 				root.AddComponent<GraphicRaycaster>();
@@ -107,7 +107,7 @@ namespace OniPlus.CycleCountdown
 				outline.effectColor = BorderColor;
 				outline.effectDistance = new Vector2(2f, -2f);
 				outline.useGraphicAlpha = true;
-				UiComponents.AddVertical(root, new RectOffset(RootPadding, RootPadding, RootPadding, RootPadding), 8f,
+				UiComponents.AddVertical(root, new RectOffset(RootPadding, RootPadding, RootPadding, RootPadding), 6f,
 					UiComponents.AlignUpperCenter, true, false, true, true);
 				root.transform.SetAsLastSibling();
 
@@ -151,35 +151,35 @@ namespace OniPlus.CycleCountdown
 		private void BuildChrome()
 		{
 			RectTransform header = UiComponents.CreateRect(rootRect, "Header");
-			UiComponents.Layout(header.gameObject, flexibleWidth: 1f, minHeight: 38f, preferredHeight: 38f, flexibleHeight: 0f);
-			UiComponents.AddHorizontal(header.gameObject, new RectOffset(), 8f, UiComponents.AlignMiddleLeft, false, false, true, true);
+				UiComponents.Layout(header.gameObject, flexibleWidth: 1f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+				UiComponents.AddHorizontal(header.gameObject, new RectOffset(), 6f, UiComponents.AlignMiddleLeft, false, false, true, true);
 
 			headerLabel = UiComponents.CreateLabel(header, "Title", "到期任务提醒", PUITuning.Fonts.TextLightStyle,
-				TextAlignmentOptions.MidlineLeft, 22, ErrorColor);
+					TextAlignmentOptions.MidlineLeft, 20, ErrorColor);
 			headerLabel.fontStyle = FontStyles.Bold;
-			UiComponents.Layout(headerLabel.gameObject, flexibleWidth: 1f, minWidth: 120f, minHeight: 36f, preferredHeight: 36f, flexibleHeight: 0f);
+				UiComponents.Layout(headerLabel.gameObject, flexibleWidth: 1f, minWidth: 120f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
 
 			Button close = UiComponents.CreateButton(header, "CloseDecision", "×", "关闭提醒（不会自动继续游戏）", CloseScreen, false, false,
-				TextAlignmentOptions.Midline, 20);
-			UiComponents.Layout(close.gameObject, minWidth: 42f, preferredWidth: 44f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+					TextAlignmentOptions.Midline, 18);
+				UiComponents.Layout(close.gameObject, minWidth: 38f, preferredWidth: 40f, flexibleWidth: 0f, minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
 
 			TextMeshProUGUI hintLabel = UiComponents.CreateLabel(rootRect, "Hint",
-				"游戏已自动暂停。请逐条处理到期任务；全部处理完后窗口自动关闭，继续游戏由你决定。",
-				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 14, HintColor);
-			UiComponents.Layout(hintLabel.gameObject, flexibleWidth: 1f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
+					"游戏已自动暂停。逐条处理到期任务，全部处理完后窗口关闭，继续游戏由你决定。",
+					PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 12, HintColor);
+				UiComponents.Layout(hintLabel.gameObject, flexibleWidth: 1f, minHeight: 20f, preferredHeight: 20f, flexibleHeight: 0f);
 
-			RectTransform scrollRoot = UiComponents.CreateScrollView(rootRect, "OverdueScroll", new RectOffset(4, 4, 4, 4), 6f, out listContent);
-			UiComponents.Layout(scrollRoot.gameObject, flexibleWidth: 1f, minWidth: 300f, minHeight: 120f, preferredHeight: 280f, flexibleHeight: 1f);
+				RectTransform scrollRoot = UiComponents.CreateScrollView(rootRect, "OverdueScroll", new RectOffset(4, 4, 4, 4), 4f, out listContent);
+				UiComponents.Layout(scrollRoot.gameObject, flexibleWidth: 1f, minWidth: 280f, minHeight: 84f, preferredHeight: 200f, flexibleHeight: 1f);
 			listScroll = scrollRoot.GetComponent<ScrollRect>();
 
 			errorLabel = UiComponents.CreateLabel(rootRect, "Error", string.Empty, PUITuning.Fonts.TextLightStyle,
-				TextAlignmentOptions.MidlineLeft, 14, ErrorColor);
-			UiComponents.Layout(errorLabel.gameObject, flexibleWidth: 1f, minHeight: 20f, preferredHeight: 20f, flexibleHeight: 0f);
+					TextAlignmentOptions.MidlineLeft, 12, ErrorColor);
+				UiComponents.Layout(errorLabel.gameObject, flexibleWidth: 1f, minHeight: 18f, preferredHeight: 18f, flexibleHeight: 0f);
 
 			TextMeshProUGUI footerLabel = UiComponents.CreateLabel(rootRect, "Footer",
 				"关闭后未处理任务会保持红闪，点击顶部胶囊可重新打开本窗口。",
-				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 13, UiComponents.SubTextColor);
-			UiComponents.Layout(footerLabel.gameObject, flexibleWidth: 1f, minHeight: 18f, preferredHeight: 18f, flexibleHeight: 0f);
+					PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 12, UiComponents.SubTextColor);
+				UiComponents.Layout(footerLabel.gameObject, flexibleWidth: 1f, minHeight: 16f, preferredHeight: 16f, flexibleHeight: 0f);
 		}
 
 		private void RebuildRows(List<CycleTaskDisplay> overdue)
@@ -221,21 +221,21 @@ namespace OniPlus.CycleCountdown
 			rowBackground.type = Image.Type.Sliced;
 			rowBackground.color = RowBackColor;
 			rowBackground.raycastTarget = false;
-			UiComponents.AddHorizontal(row.gameObject, new RectOffset(8, 8, 6, 6), 8f, UiComponents.AlignMiddleLeft, false, false, true, true);
+				UiComponents.AddHorizontal(row.gameObject, new RectOffset(6, 6, 4, 4), 6f, UiComponents.AlignMiddleLeft, false, false, true, true);
 
 			RectTransform bar = UiComponents.CreateRect(row, "ColorBar");
 			Image barImage = bar.gameObject.AddComponent<Image>();
 			barImage.color = CycleCountdownUiSupport.ToColor(CycleTaskCalculator.OverduePulseColor(Time.unscaledTime));
 			barImage.raycastTarget = false;
-			UiComponents.Layout(bar.gameObject, minWidth: 6f, preferredWidth: 6f, flexibleWidth: 0f, minHeight: 56f, preferredHeight: 56f, flexibleHeight: 0f);
+				UiComponents.Layout(bar.gameObject, minWidth: 4f, preferredWidth: 4f, flexibleWidth: 0f, minHeight: 52f, preferredHeight: 52f, flexibleHeight: 0f);
 
 			RectTransform body = UiComponents.CreateRect(row, "Body");
-			UiComponents.Layout(body.gameObject, flexibleWidth: 1f, minWidth: 140f, minHeight: 60f, preferredHeight: 60f, flexibleHeight: 0f);
-			UiComponents.AddVertical(body.gameObject, new RectOffset(), 3f, UiComponents.AlignMiddleLeft, true, false, true, true);
+				UiComponents.Layout(body.gameObject, flexibleWidth: 1f, minWidth: 140f, minHeight: 46f, preferredHeight: 46f, flexibleHeight: 0f);
+				UiComponents.AddVertical(body.gameObject, new RectOffset(), 2f, UiComponents.AlignMiddleLeft, true, false, true, true);
 
 			RectTransform titleRow = UiComponents.CreateRect(body, "TitleRow");
-			UiComponents.Layout(titleRow.gameObject, flexibleWidth: 1f, minHeight: 26f, preferredHeight: 26f, flexibleHeight: 0f);
-			UiComponents.AddHorizontal(titleRow.gameObject, new RectOffset(), 6f, UiComponents.AlignMiddleLeft, false, false, true, true);
+				UiComponents.Layout(titleRow.gameObject, flexibleWidth: 1f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
+				UiComponents.AddHorizontal(titleRow.gameObject, new RectOffset(), 5f, UiComponents.AlignMiddleLeft, false, false, true, true);
 
 			RectTransform badge = UiComponents.CreateRect(titleRow, "CategoryBadge");
 			Image badgeBackground = badge.gameObject.AddComponent<Image>();
@@ -244,20 +244,20 @@ namespace OniPlus.CycleCountdown
 			badgeBackground.color = category != null ? CycleCountdownUiSupport.ToColor(category.Rgb, 0.96f)
 				: new Color(0.58f, 0.64f, 0.72f, 0.96f);
 			badgeBackground.raycastTarget = false;
-			TextMeshProUGUI badgeLabel = UiComponents.CreateText(badge, "Label", category != null ? category.ShortLabel : "未分类",
-				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis, 12, BadgeTextColor);
+				TextMeshProUGUI badgeLabel = UiComponents.CreateText(badge, "Label", category != null ? category.ShortLabel : "未分类",
+					PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis, 11, BadgeTextColor);
 			badgeLabel.fontStyle = FontStyles.Bold;
 			UiComponents.Stretch(badgeLabel.rectTransform, 4f, 0f, 4f, 0f);
-			UiComponents.Layout(badge.gameObject, minWidth: 66f, preferredWidth: 72f, flexibleWidth: 0f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
+				UiComponents.Layout(badge.gameObject, minWidth: 60f, preferredWidth: 66f, flexibleWidth: 0f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
 
 			TextMeshProUGUI title = UiComponents.CreateLabel(titleRow, "Title", task.Title, PUITuning.Fonts.TextLightStyle,
-				TextAlignmentOptions.MidlineLeft, 16, Color.white);
+					TextAlignmentOptions.MidlineLeft, 14, Color.white);
 			title.fontStyle = FontStyles.Bold;
-			UiComponents.Layout(title.gameObject, flexibleWidth: 1f, minWidth: 80f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
+				UiComponents.Layout(title.gameObject, flexibleWidth: 1f, minWidth: 80f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
 
 			TextMeshProUGUI targetLabel = UiComponents.CreateLabel(titleRow, "Target", "目标第 " + display.TargetCycle + " 周期",
-				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineRight, 13, HintColor);
-			UiComponents.Layout(targetLabel.gameObject, minWidth: 96f, preferredWidth: 104f, flexibleWidth: 0f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
+					PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineRight, 12, HintColor);
+				UiComponents.Layout(targetLabel.gameObject, minWidth: 84f, preferredWidth: 92f, flexibleWidth: 0f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
 
 			string detail = "已到期 · 超出 " + Math.Abs(display.Remaining) + " 周期";
 			if (task.SnoozeCount > 0)
@@ -265,27 +265,27 @@ namespace OniPlus.CycleCountdown
 			if (!string.IsNullOrEmpty(task.Note))
 				detail += " · 备注：" + task.Note;
 			TextMeshProUGUI detailLabel = UiComponents.CreateLabel(body, "Detail", detail, PUITuning.Fonts.TextLightStyle,
-				TextAlignmentOptions.MidlineLeft, 13, HintColor);
-			UiComponents.Layout(detailLabel.gameObject, flexibleWidth: 1f, minHeight: 20f, preferredHeight: 20f, flexibleHeight: 0f);
+					TextAlignmentOptions.MidlineLeft, 12, HintColor);
+				UiComponents.Layout(detailLabel.gameObject, flexibleWidth: 1f, minHeight: 18f, preferredHeight: 18f, flexibleHeight: 0f);
 			UiComponents.AddTooltip(row.gameObject, string.IsNullOrEmpty(task.Note) ? task.Title : task.Title + "\n" + task.Note);
 
 			RectTransform buttons = UiComponents.CreateRect(row, "Buttons");
 			UiComponents.Layout(buttons.gameObject, minWidth: ButtonsWidth, preferredWidth: ButtonsWidth, flexibleWidth: 0f,
-				minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
-			UiComponents.AddHorizontal(buttons.gameObject, new RectOffset(), 6f, UiComponents.AlignMiddleRight, false, false, true, true);
+					minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
+				UiComponents.AddHorizontal(buttons.gameObject, new RectOffset(), 4f, UiComponents.AlignMiddleRight, false, false, true, true);
 
 			string taskId = task.Id;
 			Button complete = UiComponents.CreateButton(buttons, "Complete", "完成", "标记为已完成", () => HandleDecision(taskId, DecisionAction.Complete),
-				false, true, TextAlignmentOptions.Midline, 14, 5f);
-			UiComponents.Layout(complete.gameObject, minWidth: 68f, preferredWidth: 72f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+					false, true, TextAlignmentOptions.Midline, 12, 4f);
+				UiComponents.Layout(complete.gameObject, minWidth: 50f, preferredWidth: 54f, flexibleWidth: 0f, minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
 
 			Button skip = UiComponents.CreateButton(buttons, "Skip", "跳过", "标记为已跳过", () => HandleDecision(taskId, DecisionAction.Skip),
-				true, false, TextAlignmentOptions.Midline, 14, 5f);
-			UiComponents.Layout(skip.gameObject, minWidth: 60f, preferredWidth: 64f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+					true, false, TextAlignmentOptions.Midline, 12, 4f);
+				UiComponents.Layout(skip.gameObject, minWidth: 50f, preferredWidth: 54f, flexibleWidth: 0f, minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
 
 			Button snooze = UiComponents.CreateButton(buttons, "Snooze", "延迟 5 周期", "按当前显示周期 + 5 重新倒计时", () => HandleDecision(taskId, DecisionAction.Snooze),
-				false, false, TextAlignmentOptions.Midline, 14, 5f);
-			UiComponents.Layout(snooze.gameObject, minWidth: 104f, preferredWidth: 108f, flexibleWidth: 0f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+					false, false, TextAlignmentOptions.Midline, 12, 4f);
+				UiComponents.Layout(snooze.gameObject, minWidth: 88f, preferredWidth: 94f, flexibleWidth: 0f, minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
 		}
 
 		private void HandleDecision(string taskId, DecisionAction action)

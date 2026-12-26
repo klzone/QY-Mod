@@ -11,18 +11,18 @@ namespace OniPlus.CycleCountdown
 {
 	/// <summary>
 	/// In-colony cycle countdown HUD: top-center capsule, hover dropdown with a
-	/// seamless bridge and 1s unscaled close delay, right-drag repositioning and
+	/// seamless bridge and 0.5s unscaled close delay, left-drag repositioning and
 	/// left-click handoff to the settings or overdue decision window. Mounted only
 	/// for an active colony under GameScreenManager.ssOverlayCanvas and always
 	/// cleaned up by Game.OnCleanUp.
 	/// </summary>
 	internal sealed partial class CycleCountdownHud : MonoBehaviour
 	{
-		private const float CapsuleHeight = 44f;
-		private const float CapsuleMaxWidth = 540f;
-		private const float DropdownMaxWidth = 620f;
-		private const float DropdownMaxHeight = 384f;
-		private const float HoverGap = 10f;
+		private const float CapsuleHeight = 22f;
+		private const float CapsuleMaxWidth = 270f;
+		private const float DropdownMaxWidth = 310f;
+		private const float DropdownMaxHeight = 192f;
+		private const float HoverGap = 5f;
 		private const float EdgeMargin = 8f;
 		private const float DragThresholdPx = 6f;
 		private const float DefaultTopInset = 84f;
@@ -41,7 +41,9 @@ namespace OniPlus.CycleCountdown
 		private RectTransform capsuleRect;
 		private Image capsuleImage;
 		private Outline capsuleOutline;
-		private TextMeshProUGUI capsuleLabel;
+		private Image capsuleCountdownBadgeImage;
+		private TextMeshProUGUI capsuleCountdownLabel;
+		private TextMeshProUGUI capsuleTitleLabel;
 		private RectTransform dropdownRoot;
 		private RectTransform dropdownContent;
 		private TextMeshProUGUI dropdownHeader;
@@ -51,7 +53,7 @@ namespace OniPlus.CycleCountdown
 		private Rect dropdownHoverRect;
 		private Rect bridgeHoverRect;
 		private float dropdownWidth = DropdownMaxWidth;
-		private float dropdownHeight = 200f;
+		private float dropdownHeight = DropdownMaxHeight;
 		private readonly Vector3[] cornerBuffer = new Vector3[4];
 		private readonly List<RaycastResult> raycastResults = new List<RaycastResult>(8);
 		private readonly HoverCloseStateMachine hover = new HoverCloseStateMachine();
@@ -67,9 +69,8 @@ namespace OniPlus.CycleCountdown
 		private bool closedMainForSettings;
 		private bool subscribedOnce;
 		private bool errorLogged;
-		private int dragButton = -1;
+		private bool capsulePressing;
 		private bool dragMoved;
-		private bool dragAllowClick;
 		private Vector2 dragStartMouse;
 		private Vector2 dragStartPosition;
 
@@ -307,7 +308,9 @@ namespace OniPlus.CycleCountdown
 			dropdownFooter = null;
 			capsuleImage = null;
 			capsuleOutline = null;
-			capsuleLabel = null;
+				capsuleCountdownBadgeImage = null;
+				capsuleCountdownLabel = null;
+				capsuleTitleLabel = null;
 			canvasRect = null;
 		}
 
@@ -426,7 +429,8 @@ namespace OniPlus.CycleCountdown
 
 		private void UpdateCapsuleVisual()
 		{
-			if (capsuleImage == null || capsuleLabel == null || store == null || store.Config == null || board == null)
+				if (capsuleImage == null || capsuleCountdownLabel == null || capsuleTitleLabel == null
+					|| store == null || store.Config == null || board == null)
 				return;
 			CycleRgb rgb;
 			if (!board.HasPending)
@@ -436,13 +440,27 @@ namespace OniPlus.CycleCountdown
 			else
 				rgb = board.NearestPending != null ? board.NearestPending.Color : CycleTaskCalculator.NeutralColor;
 			capsuleImage.color = CycleCountdownUiSupport.ToColor(rgb, 0.96f);
+				float pulse = board.HasOverduePending
+					? (float)CycleTaskCalculator.OverduePulse01(Time.unscaledTime)
+					: 0f;
 			if (capsuleOutline != null)
 			{
-				CycleRgb highlight = CycleRgb.Lerp(rgb, new CycleRgb(1f, 1f, 1f), 0.35f);
+					CycleRgb highlight = CycleRgb.Lerp(rgb, new CycleRgb(1f, 1f, 1f),
+						board.HasOverduePending ? 0.40f + 0.30f * pulse : 0.35f);
 				capsuleOutline.effectColor = CycleCountdownUiSupport.ToColor(highlight, 0.90f);
 			}
-			capsuleLabel.color = CapsuleTextColor;
-			capsuleLabel.text = CycleTaskCalculator.BuildCapsuleText(store.Config, board);
+				if (capsuleCountdownBadgeImage != null)
+				{
+					CycleRgb badgeRgb = CycleRgb.Lerp(new CycleRgb(0.04f, 0.06f, 0.09f), rgb,
+						board.HasOverduePending ? 0.20f + 0.22f * pulse : 0.10f);
+					capsuleCountdownBadgeImage.color = CycleCountdownUiSupport.ToColor(badgeRgb, 0.96f);
+				}
+				capsuleCountdownLabel.text = CycleTaskCalculator.BuildCapsuleCountdownText(board);
+				capsuleCountdownLabel.color = CycleCountdownUiSupport.ToColor(
+					CycleRgb.Lerp(rgb, new CycleRgb(1f, 1f, 1f),
+						board.HasOverduePending ? 0.40f + 0.40f * pulse : 0.62f), 1f);
+				capsuleTitleLabel.text = CycleTaskCalculator.BuildCapsuleTitle(board);
+				capsuleTitleLabel.color = CapsuleTextColor;
 		}
 
 		private void EvaluateCycle(bool isInitialCheck)
@@ -599,11 +617,11 @@ namespace OniPlus.CycleCountdown
 			float canvasH = canvasRect.rect.height;
 			if (canvasW < 2f || canvasH < 2f)
 				return;
-			float capsuleWidth = Mathf.Min(CapsuleMaxWidth, Mathf.Max(260f, canvasW - 48f));
+			float capsuleWidth = Mathf.Min(CapsuleMaxWidth, Mathf.Max(200f, canvasW - 48f));
 			if (Mathf.Abs(capsuleRect.sizeDelta.x - capsuleWidth) > 0.5f || Mathf.Abs(capsuleRect.sizeDelta.y - CapsuleHeight) > 0.5f)
 				capsuleRect.sizeDelta = new Vector2(capsuleWidth, CapsuleHeight);
 
-			if (dragButton < 0)
+			if (!capsulePressing)
 			{
 				float rangeX = Mathf.Max(1f, canvasW - capsuleWidth);
 				float rangeY = Mathf.Max(1f, canvasH - CapsuleHeight);
@@ -691,8 +709,8 @@ namespace OniPlus.CycleCountdown
 
 		private void PlaceDropdown(float canvasW, float canvasH)
 		{
-			float width = Mathf.Min(dropdownWidth, Mathf.Max(200f, canvasW - EdgeMargin * 2f));
-			float height = Mathf.Min(dropdownHeight, Mathf.Max(100f, canvasH - EdgeMargin * 2f));
+			float width = Mathf.Min(dropdownWidth, Mathf.Max(220f, canvasW - EdgeMargin * 2f));
+			float height = Mathf.Min(dropdownHeight, Mathf.Max(80f, canvasH - EdgeMargin * 2f));
 			float capX = capsuleRect.anchoredPosition.x;
 			float capY = capsuleRect.anchoredPosition.y;
 			float capW = capsuleRect.sizeDelta.x;
@@ -710,8 +728,8 @@ namespace OniPlus.CycleCountdown
 			if (bridgeMaxX <= bridgeMinX)
 			{
 				float center = (capX + capW * 0.5f + x + width * 0.5f) * 0.5f;
-				bridgeMinX = center - 36f;
-				bridgeMaxX = center + 36f;
+				bridgeMinX = center - 20f;
+				bridgeMaxX = center + 20f;
 			}
 			float bridgeMinY = below ? y + height : capY + CapsuleHeight;
 			float bridgeMaxY = below ? capY : y;
@@ -733,7 +751,7 @@ namespace OniPlus.CycleCountdown
 			bool overHoverArea = overCapsule || overDropdown;
 			if (IsHudInteractionBlocked() || (overHoverArea && IsPointerCoveredByForeignUI(mouse)))
 			{
-				if (dragButton >= 0)
+				if (capsulePressing)
 					CancelDrag();
 				if (hover.IsOpen)
 				{
@@ -743,7 +761,7 @@ namespace OniPlus.CycleCountdown
 				return;
 			}
 
-			if (dragButton >= 0)
+			if (capsulePressing)
 				return;
 			bool inside = overCapsule || overDropdown;
 			if (inside)
@@ -814,19 +832,20 @@ namespace OniPlus.CycleCountdown
 		{
 			if (eventData == null || capsuleRect == null)
 				return;
-			if (eventData.button != PointerEventData.InputButton.Left
-				&& eventData.button != PointerEventData.InputButton.Right)
+			if (eventData.button != PointerEventData.InputButton.Left)
 				return;
+			eventData.useDragThreshold = false;
+			eventData.Use();
 			if (IsHudInteractionBlocked() || IsPointerCoveredByForeignUI(eventData.position))
 				return;
-			int button = eventData.button == PointerEventData.InputButton.Right ? 1 : 0;
-			BeginDrag(button, eventData.position, button == 0);
+			BeginDrag(eventData.position);
 		}
 
 		internal void HandleCapsulePointerDrag(PointerEventData eventData)
 		{
-			if (eventData == null || dragButton < 0 || (int)eventData.button != dragButton)
+			if (eventData == null || !capsulePressing || eventData.button != PointerEventData.InputButton.Left)
 				return;
+			eventData.Use();
 			if (IsHudInteractionBlocked() || IsPointerCoveredByForeignUI(eventData.position))
 			{
 				CancelDrag();
@@ -837,21 +856,21 @@ namespace OniPlus.CycleCountdown
 
 		internal void HandleCapsulePointerUp(PointerEventData eventData)
 		{
-			if (eventData == null || dragButton < 0 || (int)eventData.button != dragButton)
+			if (eventData == null || !capsulePressing || eventData.button != PointerEventData.InputButton.Left)
 				return;
+			eventData.Use();
 			if (IsHudInteractionBlocked() || IsPointerCoveredByForeignUI(eventData.position))
 			{
 				CancelDrag();
 				return;
 			}
-			EndDrag(true);
+			EndDrag();
 		}
 
 		internal void ClearPointerState()
 		{
-			dragButton = -1;
+			capsulePressing = false;
 			dragMoved = false;
-			dragAllowClick = false;
 		}
 
 		private static bool InsideExpanded(Rect rect, Vector2 point, float padding)
@@ -860,12 +879,11 @@ namespace OniPlus.CycleCountdown
 				&& point.y >= rect.yMin - padding && point.y <= rect.yMax + padding;
 		}
 
-		private void BeginDrag(int button, Vector2 mouse, bool allowClick)
+		private void BeginDrag(Vector2 mouse)
 		{
 			if (capsuleRect == null)
 				return;
-			dragButton = button;
-			dragAllowClick = allowClick;
+			capsulePressing = true;
 			dragMoved = false;
 			dragStartMouse = mouse;
 			dragStartPosition = capsuleRect.anchoredPosition;
@@ -878,7 +896,7 @@ namespace OniPlus.CycleCountdown
 
 		private void UpdateDragPosition(Vector2 mouse)
 		{
-			if (dragButton < 0)
+			if (!capsulePressing)
 				return;
 			Vector2 delta = mouse - dragStartMouse;
 			if (!dragMoved && delta.sqrMagnitude >= DragThresholdPx * DragThresholdPx)
@@ -898,29 +916,25 @@ namespace OniPlus.CycleCountdown
 			capsuleHoverRect = new Rect(position.x, position.y, capsuleWidth, CapsuleHeight);
 		}
 
-		private void EndDrag(bool allowClick)
+		private void EndDrag()
 		{
-			int button = dragButton;
 			bool moved = dragMoved;
-			bool clickAllowed = dragAllowClick;
-			dragButton = -1;
+			capsulePressing = false;
 			dragMoved = false;
-			dragAllowClick = false;
 			if (moved)
 			{
 				SaveCurrentPosition();
 				return;
 			}
-			if (allowClick && clickAllowed && button == 0 && !cleanedUp)
+			if (!cleanedUp)
 				HandleCapsuleClick();
 		}
 
 		private void CancelDrag()
 		{
 			bool moved = dragMoved;
-			dragButton = -1;
+			capsulePressing = false;
 			dragMoved = false;
-			dragAllowClick = false;
 			if (moved)
 				SaveCurrentPosition();
 		}

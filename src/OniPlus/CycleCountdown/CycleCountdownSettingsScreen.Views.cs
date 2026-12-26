@@ -25,7 +25,7 @@ namespace OniPlus.CycleCountdown
 			templateNameInput = UiComponents.CreateSearchField(rootRect, "TemplateNameInput", string.Empty,
 				"新模板名称（另存为 / 新建空白时使用）", "输入新模板名称", null, null, null,
 				OnAnyInputFocus, OnAnyInputDeselect);
-			UiComponents.Layout(templateNameInput, minWidth: 240f, preferredWidth: 420f, flexibleWidth: 1f,
+				UiComponents.Layout(templateNameInput, minWidth: 220f, preferredWidth: 420f, flexibleWidth: 1f,
 				minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 			BuildColumns();
 			BuildFooter();
@@ -101,12 +101,12 @@ namespace OniPlus.CycleCountdown
 		{
 			RectTransform columns = UiComponents.CreateRect(rootRect, "Columns");
 			UiComponents.Layout(columns.gameObject, flexibleWidth: 1f, minHeight: 320f, preferredHeight: 430f, flexibleHeight: 1f);
-			UiComponents.AddHorizontal(columns.gameObject, new RectOffset(), 12f, UiComponents.AlignUpperLeft, false, true, true, true);
+				UiComponents.AddHorizontal(columns.gameObject, new RectOffset(), 8f, UiComponents.AlignUpperLeft, false, true, true, true);
 
 			RectTransform listColumn = UiComponents.CreateRect(columns, "TaskListColumn");
-			UiComponents.Layout(listColumn.gameObject, minWidth: 430f, preferredWidth: 520f, flexibleWidth: 1f,
+				UiComponents.Layout(listColumn.gameObject, minWidth: 360f, preferredWidth: 430f, flexibleWidth: 1f,
 				minHeight: 300f, preferredHeight: 420f, flexibleHeight: 1f);
-			UiComponents.AddVertical(listColumn.gameObject, new RectOffset(), 6f, UiComponents.AlignUpperCenter, true, false, true, true);
+				UiComponents.AddVertical(listColumn.gameObject, new RectOffset(), 5f, UiComponents.AlignUpperCenter, true, false, true, true);
 
 			listHeadingLabel = UiComponents.CreateLabel(listColumn, "ListHeading", "任务列表", PUITuning.Fonts.TextLightStyle,
 				TextAlignmentOptions.MidlineLeft, 15, UiComponents.SubTextColor);
@@ -118,14 +118,14 @@ namespace OniPlus.CycleCountdown
 			try { listScroll.verticalNormalizedPosition = 1f; } catch { }
 
 			RectTransform formColumn = UiComponents.CreateRect(columns, "FormColumn");
-			UiComponents.Layout(formColumn.gameObject, minWidth: 360f, preferredWidth: 400f, flexibleWidth: 0.9f,
+				UiComponents.Layout(formColumn.gameObject, minWidth: 300f, preferredWidth: 340f, flexibleWidth: 0.9f,
 				minHeight: 300f, preferredHeight: 420f, flexibleHeight: 1f);
 			Image formBackground = formColumn.gameObject.AddComponent<Image>();
 			formBackground.sprite = PUITuning.Images.BoxBorder;
 			formBackground.type = Image.Type.Sliced;
 			formBackground.color = UiComponents.ScrollBackColor;
 			formBackground.raycastTarget = false;
-			UiComponents.AddVertical(formColumn.gameObject, new RectOffset(8, 8, 8, 8), 6f, UiComponents.AlignUpperCenter, true, false, true, true);
+				UiComponents.AddVertical(formColumn.gameObject, new RectOffset(6, 6, 6, 6), 5f, UiComponents.AlignUpperCenter, true, false, true, true);
 
 			formModeLabel = UiComponents.CreateLabel(formColumn, "FormModeLabel", "新增任务", PUITuning.Fonts.TextLightStyle,
 				TextAlignmentOptions.MidlineLeft, 16, Color.white);
@@ -216,8 +216,8 @@ namespace OniPlus.CycleCountdown
 			UiComponents.Layout(statusLabel.gameObject, flexibleWidth: 1f, minHeight: 20f, preferredHeight: 20f, flexibleHeight: 0f);
 
 			footerLabel = UiComponents.CreateLabel(rootRect, "FooterLabel",
-				"左键点击胶囊打开设定或到期处理，右键拖动微调位置；悬停展开列表，移开 1 秒收起。数据独立保存在 OniPlus/cycle-tasks.json。",
-				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 13, UiComponents.SubTextColor);
+					"左键点击打开设定/到期处理，左键拖动调整位置；悬停展开，移开 0.5 秒收起。数据保存在 OniPlus/cycle-tasks.json。",
+					PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft, 12, UiComponents.SubTextColor);
 			UiComponents.Layout(footerLabel.gameObject, flexibleWidth: 1f, minHeight: 18f, preferredHeight: 18f, flexibleHeight: 0f);
 		}
 

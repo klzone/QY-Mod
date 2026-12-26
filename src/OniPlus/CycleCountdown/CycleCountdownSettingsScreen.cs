@@ -17,12 +17,12 @@ namespace OniPlus.CycleCountdown
 	internal sealed partial class CycleCountdownSettingsScreen : KScreen
 	{
 		private const float ScreenSortKey = 330f;
-		private const float WindowWidthFactor = 0.90f;
-		private const float WindowMinWidth = 960f;
-		private const float WindowMaxWidth = 1160f;
-		private const float WindowHeightFactor = 0.86f;
-		private const float WindowMinHeight = 640f;
-		private const float WindowMaxHeight = 780f;
+		private const float WindowWidthFactor = 0.72f;
+		private const float WindowMinWidth = 780f;
+		private const float WindowMaxWidth = 900f;
+		private const float WindowHeightFactor = 0.82f;
+		private const float WindowMinHeight = 560f;
+		private const float WindowMaxHeight = 680f;
 
 		private static CycleCountdownSettingsScreen Instance;
 
@@ -122,7 +122,7 @@ namespace OniPlus.CycleCountdown
 				background.type = Image.Type.Sliced;
 				background.color = UiComponents.WindowBackColor;
 				background.raycastTarget = true;
-				UiComponents.AddVertical(root, new RectOffset(14, 14, 14, 14), 8f,
+				UiComponents.AddVertical(root, new RectOffset(10, 10, 10, 10), 6f,
 					UiComponents.AlignUpperCenter, true, false, true, true);
 				root.transform.SetAsLastSibling();
 
