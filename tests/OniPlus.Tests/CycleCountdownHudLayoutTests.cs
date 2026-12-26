@@ -14,26 +14,43 @@ namespace OniPlus.Tests
 		public void Capsule_NetTextAreas_HavePositiveSizeAndRoomForOneLine()
 		{
 			CycleHudSize capsule = CycleCountdownHudLayout.CapsuleSize(1920f);
+			Assert.Equal(322f, CycleCountdownHudLayout.CapsuleMaxWidth, 3);
 			Assert.Equal(CycleCountdownHudLayout.CapsuleMaxWidth, capsule.Width, 3);
 			Assert.Equal(CycleCountdownHudLayout.CapsuleHeight, capsule.Height, 3);
 			Assert.Equal(26f, capsule.Height, 3);
+			Assert.InRange(CycleCountdownHudLayout.CapsuleClockVerticalInset, 0f, 1f);
 			Assert.InRange(CycleCountdownHudLayout.CapsuleBadgeVerticalInset, 0f, 1f);
 
+			CycleHudSize clock = CycleCountdownHudLayout.CapsuleClockTextSize();
 			CycleHudSize badge = CycleCountdownHudLayout.CapsuleBadgeTextSize();
 			CycleHudSize title = CycleCountdownHudLayout.CapsuleTitleSize(capsule.Width);
+			Assert.Equal(44f, clock.Width, 3);
+			Assert.Equal(24f, clock.Height, 3);
 			Assert.Equal(74f, badge.Width, 3);
 			Assert.Equal(24f, badge.Height, 3);
 			Assert.Equal(182f, title.Width, 3);
 			Assert.Equal(24f, title.Height, 3);
+			Assert.True(clock.Width > 0f && clock.Height > 0f);
 			Assert.True(badge.Width > 0f && badge.Height > 0f);
 			Assert.True(title.Width > 0f && title.Height > 0f);
 			Assert.True(title.Width >= 120f);
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(
+				CycleCountdownHudLayout.CapsuleClockFontSize, clock.Height));
+			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(
 				CycleCountdownHudLayout.CapsuleCountdownFontSize, badge.Height));
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(
 				CycleCountdownHudLayout.CapsuleTitleFontSize, title.Height));
-			Assert.True(CycleCountdownHudLayout.CapsuleTitleLeftOffset() + title.Width
-				+ CycleCountdownHudLayout.CapsuleInnerPadding <= capsule.Width + 0.001f);
+
+			float clockLeft = CycleCountdownHudLayout.CapsuleClockLeftOffset();
+			float clockRight = clockLeft + CycleCountdownHudLayout.CapsuleClockSize().Width;
+			float badgeLeft = CycleCountdownHudLayout.CapsuleBadgeLeftOffset();
+			float badgeRight = badgeLeft + CycleCountdownHudLayout.CapsuleBadgeSize().Width;
+			float titleLeft = CycleCountdownHudLayout.CapsuleTitleLeftOffset();
+			float titleRight = titleLeft + title.Width;
+			Assert.True(clockLeft >= CycleCountdownHudLayout.CapsuleInnerPadding - 0.001f);
+			Assert.True(clockRight <= badgeLeft + 0.001f);
+			Assert.True(badgeRight <= titleLeft + 0.001f);
+			Assert.True(titleRight + CycleCountdownHudLayout.CapsuleInnerPadding <= capsule.Width + 0.001f);
 
 			CycleHudSize narrow = CycleCountdownHudLayout.CapsuleSize(200f);
 			Assert.Equal(CycleCountdownHudLayout.CapsuleMinWidth, narrow.Width, 3);
@@ -205,6 +222,25 @@ namespace OniPlus.Tests
 								$"Capsule badge contrast {badgeContrast:0.00} below minimum for {color.ToHex()} pulse {pulse:0.00}.");
 						}
 					}
+				}
+			}
+		}
+
+		[Fact]
+		public void CapsuleClockText_MeetsContrast_AcrossColorsAndScenes()
+		{
+			CycleRgb[] scenes = { SceneBlack, SceneWhite };
+			List<CycleRgb> colors = CapsuleColors();
+			foreach (CycleRgb scene in scenes)
+			{
+				foreach (CycleRgb color in colors)
+				{
+					CycleRgb effectiveCapsule = CycleCountdownHudPalette.EffectiveCapsule(color, scene);
+					CycleRgb clockBackground = CycleCountdownHudPalette.EffectiveCapsuleClock(color, effectiveCapsule);
+					float clockContrast = CycleCountdownHudPalette.ContrastRatio(
+						CycleCountdownHudPalette.CapsuleClockForeground(), clockBackground);
+					Assert.True(clockContrast >= CycleCountdownHudPalette.MinimumTextContrast,
+						$"Capsule clock contrast {clockContrast:0.00} below minimum for {color.ToHex()}.");
 				}
 			}
 		}

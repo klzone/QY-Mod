@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace OniPlus.CycleCountdown
 {
@@ -262,6 +263,15 @@ namespace OniPlus.CycleCountdown
 			if (nearest == null || nearest.Task == null || string.IsNullOrEmpty(nearest.Task.Title))
 				return "无待办";
 			return nearest.Task.Title;
+		}
+
+		/// <summary>
+		/// Current local wall-clock time in fixed 24-hour HH:mm form, independent
+		/// of the machine's culture settings.
+		/// </summary>
+		internal static string FormatCurrentTime24Hour(System.DateTime localTime)
+		{
+			return localTime.ToString("HH:mm", CultureInfo.InvariantCulture);
 		}
 
 		/// <summary>

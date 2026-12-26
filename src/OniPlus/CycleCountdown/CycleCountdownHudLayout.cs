@@ -33,15 +33,23 @@ namespace OniPlus.CycleCountdown
 
 		// Capsule.
 		internal const float CapsuleHeight = 26f;
-		internal const float CapsuleMaxWidth = 270f;
+		// Left-to-right: clock column, countdown badge, task title. The extra
+		// 52 px reserves 48 px for the clock plus its 4 px gap without
+		// compressing the existing 74 px badge text or ~182 px title column.
+		internal const float CapsuleMaxWidth = 322f;
 		internal const float CapsuleMinWidth = 200f;
 		internal const float CapsuleEdgeClearance = 48f;
 		internal const float CapsuleInnerPadding = 3f;
+		internal const float CapsuleClockWidth = 48f;
+		internal const float CapsuleClockVerticalInset = 1f;
+		internal const float CapsuleClockGap = 4f;
+		internal const float CapsuleClockTextInsetX = 2f;
 		internal const float CapsuleBadgeWidth = 78f;
 		internal const float CapsuleBadgeVerticalInset = 1f;
 		internal const float CapsuleBadgeGap = 4f;
 		internal const float CapsuleBadgeTextInsetX = 2f;
 		internal const float CapsuleTitleVerticalInset = 1f;
+		internal const int CapsuleClockFontSize = 11;
 		internal const int CapsuleCountdownFontSize = 11;
 		internal const int CapsuleTitleFontSize = 11;
 
@@ -110,6 +118,27 @@ namespace OniPlus.CycleCountdown
 			return new CycleHudSize(CapsuleBadgeWidth, CapsuleHeight - CapsuleBadgeVerticalInset * 2f);
 		}
 
+		internal static float CapsuleClockLeftOffset()
+		{
+			return CapsuleInnerPadding;
+		}
+
+		internal static CycleHudSize CapsuleClockSize()
+		{
+			return new CycleHudSize(CapsuleClockWidth, CapsuleHeight - CapsuleClockVerticalInset * 2f);
+		}
+
+		internal static CycleHudSize CapsuleClockTextSize()
+		{
+			CycleHudSize clock = CapsuleClockSize();
+			return new CycleHudSize(clock.Width - CapsuleClockTextInsetX * 2f, clock.Height);
+		}
+
+		internal static float CapsuleBadgeLeftOffset()
+		{
+			return CapsuleClockLeftOffset() + CapsuleClockWidth + CapsuleClockGap;
+		}
+
 		internal static CycleHudSize CapsuleBadgeTextSize()
 		{
 			CycleHudSize badge = CapsuleBadgeSize();
@@ -118,7 +147,7 @@ namespace OniPlus.CycleCountdown
 
 		internal static float CapsuleTitleLeftOffset()
 		{
-			return CapsuleInnerPadding + CapsuleBadgeWidth + CapsuleBadgeGap;
+			return CapsuleBadgeLeftOffset() + CapsuleBadgeWidth + CapsuleBadgeGap;
 		}
 
 		internal static CycleHudSize CapsuleTitleSize(float capsuleWidth)

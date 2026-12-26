@@ -30,11 +30,36 @@ namespace OniPlus.CycleCountdown
 			capsuleOutline.effectDistance = new Vector2(1f, -1f);
 			capsuleOutline.useGraphicAlpha = true;
 
+			RectTransform clock = UiComponents.CreateRect(capsuleRect, "Clock");
+			clock.anchorMin = new Vector2(0f, 0f);
+			clock.anchorMax = new Vector2(0f, 1f);
+			clock.pivot = new Vector2(0f, 0.5f);
+			clock.anchoredPosition = new Vector2(CycleCountdownHudLayout.CapsuleClockLeftOffset(), 0f);
+			CycleHudSize clockSize = CycleCountdownHudLayout.CapsuleClockSize();
+			clock.sizeDelta = new Vector2(clockSize.Width, clockSize.Height - CycleCountdownHudLayout.CapsuleHeight);
+			capsuleClockImage = clock.gameObject.AddComponent<Image>();
+			capsuleClockImage.sprite = PUITuning.Images.BoxBorder;
+			capsuleClockImage.type = Image.Type.Sliced;
+			capsuleClockImage.color = CycleCountdownUiSupport.ToColor(
+				CycleCountdownHudPalette.CapsuleClockBackground(CycleTaskCalculator.NeutralColor),
+				CycleCountdownHudPalette.CapsuleClockBackgroundAlpha);
+			capsuleClockImage.raycastTarget = false;
+			capsuleClockLabel = UiComponents.CreateText(clock, "Label", "00:00", PUITuning.Fonts.TextLightStyle,
+				TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis,
+				CycleCountdownHudLayout.CapsuleClockFontSize,
+				CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.CapsuleClockForeground(), 1f));
+			capsuleClockLabel.fontStyle = FontStyles.Bold;
+			capsuleClockLabel.margin = Vector4.zero;
+			capsuleClockLabel.raycastTarget = false;
+			UiComponents.Stretch(capsuleClockLabel.rectTransform,
+				CycleCountdownHudLayout.CapsuleClockTextInsetX, 0f,
+				CycleCountdownHudLayout.CapsuleClockTextInsetX, 0f);
+
 			RectTransform badge = UiComponents.CreateRect(capsuleRect, "CountdownBadge");
 			badge.anchorMin = new Vector2(0f, 0f);
 			badge.anchorMax = new Vector2(0f, 1f);
 			badge.pivot = new Vector2(0f, 0.5f);
-			badge.anchoredPosition = new Vector2(CycleCountdownHudLayout.CapsuleInnerPadding, 0f);
+			badge.anchoredPosition = new Vector2(CycleCountdownHudLayout.CapsuleBadgeLeftOffset(), 0f);
 			CycleHudSize badgeSize = CycleCountdownHudLayout.CapsuleBadgeSize();
 			badge.sizeDelta = new Vector2(badgeSize.Width, badgeSize.Height - CycleCountdownHudLayout.CapsuleHeight);
 			capsuleCountdownBadgeImage = badge.gameObject.AddComponent<Image>();

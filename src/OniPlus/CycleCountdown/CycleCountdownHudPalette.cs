@@ -15,6 +15,10 @@ namespace OniPlus.CycleCountdown
 		// Opaque so dark title ink keeps >= 4.5:1 over every capsule color and scene.
 		internal const float CapsuleBackgroundAlpha = 1f;
 		internal const float CapsuleBadgeBackgroundAlpha = 0.96f;
+		internal const float CapsuleClockBackgroundAlpha = 0.94f;
+		// Clock column mixes the capsule color toward white so dark ink keeps
+		// >= 4.5:1 contrast on every background, including overdue pulses.
+		internal const float CapsuleClockWhiteMix = 0.28f;
 		internal const float CapsuleOutlineAlpha = 0.90f;
 		internal const float RowNearestBackgroundAlpha = 0.98f;
 		internal const float RowNormalBackgroundAlpha = 0.88f;
@@ -77,6 +81,16 @@ namespace OniPlus.CycleCountdown
 		{
 			float t = overdue ? 0.40f + 0.40f * CycleTaskCalculator.Clamp01(pulse) : 0.62f;
 			return CycleRgb.Lerp(capsuleBackground, White, t);
+		}
+
+		internal static CycleRgb CapsuleClockBackground(CycleRgb capsuleBackground)
+		{
+			return CycleRgb.Lerp(capsuleBackground, White, CapsuleClockWhiteMix);
+		}
+
+		internal static CycleRgb CapsuleClockForeground()
+		{
+			return DarkInk;
 		}
 
 		internal static CycleRgb DropdownHeaderForeground()
@@ -172,6 +186,11 @@ namespace OniPlus.CycleCountdown
 		internal static CycleRgb EffectiveCapsuleBadge(CycleRgb capsuleBackground, bool overdue, float pulse, CycleRgb effectiveCapsule)
 		{
 			return Blend(CapsuleBadgeBackground(capsuleBackground, overdue, pulse), CapsuleBadgeBackgroundAlpha, effectiveCapsule);
+		}
+
+		internal static CycleRgb EffectiveCapsuleClock(CycleRgb capsuleBackground, CycleRgb effectiveCapsule)
+		{
+			return Blend(CapsuleClockBackground(capsuleBackground), CapsuleClockBackgroundAlpha, effectiveCapsule);
 		}
 
 		internal static float RelativeLuminance(CycleRgb color)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using OniPlus.CycleCountdown;
 using Xunit;
 
@@ -471,6 +472,33 @@ namespace OniPlus.Tests
 			CycleTaskBoard skipped = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 1);
 			Assert.Equal("已跳过", CycleTaskCalculator.BuildDropdownCountdownText(skipped.Tasks[0]));
 			Assert.Equal("—", CycleTaskCalculator.BuildDropdownCountdownText(null));
+		}
+
+		[Theory]
+		[InlineData(0, 5, "00:05")]
+		[InlineData(9, 8, "09:08")]
+		[InlineData(15, 30, "15:30")]
+		[InlineData(23, 59, "23:59")]
+		public void FormatCurrentTime24Hour_UsesFixedZeroPaddedHhMm(int hour, int minute, string expected)
+		{
+			DateTime localTime = new DateTime(2026, 12, 26, hour, minute, 59, DateTimeKind.Local);
+			Assert.Equal(expected, CycleTaskCalculator.FormatCurrentTime24Hour(localTime));
+		}
+
+		[Fact]
+		public void FormatCurrentTime24Hour_IgnoresCurrentCulture()
+		{
+			CultureInfo original = CultureInfo.CurrentCulture;
+			try
+			{
+				CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
+				DateTime localTime = new DateTime(2026, 12, 26, 9, 8, 0, DateTimeKind.Local);
+				Assert.Equal("09:08", CycleTaskCalculator.FormatCurrentTime24Hour(localTime));
+			}
+			finally
+			{
+				CultureInfo.CurrentCulture = original;
+			}
 		}
 
 		[Fact]

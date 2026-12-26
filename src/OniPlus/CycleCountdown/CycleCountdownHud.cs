@@ -29,6 +29,8 @@ namespace OniPlus.CycleCountdown
 		private RectTransform capsuleRect;
 		private Image capsuleImage;
 		private Outline capsuleOutline;
+		private Image capsuleClockImage;
+		private TextMeshProUGUI capsuleClockLabel;
 		private Image capsuleCountdownBadgeImage;
 		private TextMeshProUGUI capsuleCountdownLabel;
 		private TextMeshProUGUI capsuleTitleLabel;
@@ -49,6 +51,7 @@ namespace OniPlus.CycleCountdown
 		private CycleReminderPlanner planner;
 		private CycleTaskBoard board;
 		private int lastDisplayCycle;
+		private int lastClockMinuteKey = -1;
 		private int newDaySubscription = -1;
 		private bool initialCheckDone;
 		private bool cleanedUp;
@@ -223,6 +226,7 @@ namespace OniPlus.CycleCountdown
 			RefreshBoard(lastDisplayCycle);
 			ApplyHudVisibility(store.Config.HudVisible);
 			UpdateCapsuleVisual();
+			UpdateClockLabel();
 			Debug.Log("[OniPlus] CycleCountdown HUD created. Config=" + store.FilePath);
 		}
 
@@ -296,9 +300,12 @@ namespace OniPlus.CycleCountdown
 			dropdownFooter = null;
 			capsuleImage = null;
 			capsuleOutline = null;
-				capsuleCountdownBadgeImage = null;
-				capsuleCountdownLabel = null;
-				capsuleTitleLabel = null;
+			capsuleClockImage = null;
+			capsuleClockLabel = null;
+			lastClockMinuteKey = -1;
+			capsuleCountdownBadgeImage = null;
+			capsuleCountdownLabel = null;
+			capsuleTitleLabel = null;
 			canvasRect = null;
 		}
 
@@ -349,6 +356,7 @@ namespace OniPlus.CycleCountdown
 				}
 				LayoutHud(true);
 				UpdateCapsuleVisual();
+				UpdateClockLabel();
 				UpdatePointerInteraction();
 			}
 			catch (Exception ex)
@@ -431,6 +439,16 @@ namespace OniPlus.CycleCountdown
 				CycleRgb highlight = CycleCountdownHudPalette.CapsuleOutline(rgb, overdue, pulse);
 				capsuleOutline.effectColor = CycleCountdownUiSupport.ToColor(highlight, CycleCountdownHudPalette.CapsuleOutlineAlpha);
 			}
+			if (capsuleClockImage != null)
+			{
+				capsuleClockImage.color = CycleCountdownUiSupport.ToColor(
+					CycleCountdownHudPalette.CapsuleClockBackground(rgb), CycleCountdownHudPalette.CapsuleClockBackgroundAlpha);
+			}
+			if (capsuleClockLabel != null)
+			{
+				capsuleClockLabel.color = CycleCountdownUiSupport.ToColor(
+					CycleCountdownHudPalette.CapsuleClockForeground(), 1f);
+			}
 			if (capsuleCountdownBadgeImage != null)
 			{
 				CycleRgb badgeRgb = CycleCountdownHudPalette.CapsuleBadgeBackground(rgb, overdue, pulse);
@@ -443,6 +461,18 @@ namespace OniPlus.CycleCountdown
 			capsuleTitleLabel.text = CycleTaskCalculator.BuildCapsuleTitle(board);
 			capsuleTitleLabel.color = CycleCountdownUiSupport.ToColor(
 				CycleCountdownHudPalette.CapsuleTitleForeground(), 1f);
+		}
+
+		private void UpdateClockLabel()
+		{
+			if (capsuleClockLabel == null)
+				return;
+			System.DateTime now = System.DateTime.Now;
+			int minuteKey = now.Hour * 60 + now.Minute;
+			if (minuteKey == lastClockMinuteKey)
+				return;
+			lastClockMinuteKey = minuteKey;
+			capsuleClockLabel.text = CycleTaskCalculator.FormatCurrentTime24Hour(now);
 		}
 
 		private void EvaluateCycle(bool isInitialCheck)
