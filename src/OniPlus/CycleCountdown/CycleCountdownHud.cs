@@ -1,0 +1,915 @@
+using System;
+using System.Collections.Generic;
+using OniPlus.UI;
+using PeterHan.PLib.UI;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace OniPlus.CycleCountdown
+{
+	/// <summary>
+	/// In-colony cycle countdown HUD: top-center capsule, hover dropdown with a
+	/// seamless bridge and 1s unscaled close delay, right-drag repositioning and
+	/// left-click handoff to the settings or overdue decision window. Mounted only
+	/// for an active colony under GameScreenManager.ssOverlayCanvas and always
+	/// cleaned up by Game.OnCleanUp.
+	/// </summary>
+	internal sealed partial class CycleCountdownHud : MonoBehaviour
+	{
+		private const float CapsuleHeight = 44f;
+		private const float CapsuleMaxWidth = 540f;
+		private const float DropdownMaxWidth = 620f;
+		private const float DropdownMaxHeight = 384f;
+		private const float HoverGap = 10f;
+		private const float EdgeMargin = 8f;
+		private const float DragThresholdPx = 6f;
+		private const float DefaultTopInset = 84f;
+
+		private static readonly Color CapsuleTextColor = new Color(0.04f, 0.06f, 0.09f, 1f);
+		private static readonly Color RowNearestColor = new Color(0.18f, 0.23f, 0.32f, 0.98f);
+		private static readonly Color RowNormalColor = new Color(0.10f, 0.13f, 0.19f, 0.88f);
+		private static readonly Color PendingStatusColor = new Color(0.97f, 0.88f, 0.58f, 1f);
+		private static readonly Color CompletedStatusColor = new Color(0.50f, 0.86f, 0.62f, 1f);
+		private static readonly Color SkippedStatusColor = new Color(0.62f, 0.66f, 0.72f, 1f);
+		private static readonly Color BadgeTextColor = new Color(0.04f, 0.06f, 0.09f, 1f);
+
+		private static CycleCountdownHud Instance;
+
+		private RectTransform canvasRect;
+		private RectTransform capsuleRect;
+		private Image capsuleImage;
+		private Outline capsuleOutline;
+		private TextMeshProUGUI capsuleLabel;
+		private RectTransform dropdownRoot;
+		private RectTransform dropdownContent;
+		private TextMeshProUGUI dropdownHeader;
+		private TextMeshProUGUI dropdownFooter;
+		private ScrollRect dropdownScroll;
+		private Rect capsuleHoverRect;
+		private Rect dropdownHoverRect;
+		private Rect bridgeHoverRect;
+		private float dropdownWidth = DropdownMaxWidth;
+		private float dropdownHeight = 200f;
+		private readonly Vector3[] cornerBuffer = new Vector3[4];
+		private readonly HoverCloseStateMachine hover = new HoverCloseStateMachine();
+		private CycleTaskStore store;
+		private CycleReminderPlanner planner;
+		private CycleTaskBoard board;
+		private int lastDisplayCycle;
+		private int newDaySubscription = -1;
+		private bool initialCheckDone;
+		private bool cleanedUp;
+		private bool lastAppliedVisibility = true;
+		private bool reminderDeferredForMain;
+		private bool closedMainForSettings;
+		private bool subscribedOnce;
+		private bool errorLogged;
+		private int dragButton = -1;
+		private bool dragMoved;
+		private bool dragAllowClick;
+		private Vector2 dragStartMouse;
+		private Vector2 dragStartPosition;
+
+		internal int CurrentDisplayCycle
+		{
+			get
+			{
+				if (lastDisplayCycle > 0)
+					return lastDisplayCycle;
+				return CycleCountdownUiSupport.GetDisplayCycle();
+			}
+		}
+
+		internal static void EnsureCreated()
+		{
+			try
+			{
+				if (Game.Instance == null)
+					return;
+				if (Instance != null)
+					return;
+				GameScreenManager manager = GameScreenManager.Instance;
+				if (manager == null || manager.ssOverlayCanvas == null)
+					return;
+				RectTransform canvas = manager.ssOverlayCanvas.GetComponent<RectTransform>();
+				if (canvas == null)
+					return;
+
+				GameObject go = null;
+				try
+				{
+					go = new GameObject("OniPlusCycleCountdownHud", typeof(RectTransform));
+					int uiLayer = UiComponents.GetUiLayer();
+					if (uiLayer >= 0)
+						go.layer = uiLayer;
+					go.transform.SetParent(manager.ssOverlayCanvas.transform, false);
+					CycleCountdownHud hud = go.AddComponent<CycleCountdownHud>();
+					Instance = hud;
+					hud.Initialize(canvas);
+				}
+				catch
+				{
+					if (go != null)
+						UnityEngine.Object.Destroy(go);
+					throw;
+				}
+			}
+			catch (Exception ex)
+			{
+				Debug.LogError("[OniPlus] CycleCountdown HUD creation failed: " + ex);
+			}
+		}
+
+		internal static void DestroyInstance()
+		{
+			try
+			{
+				CycleCountdownHud instance = Instance;
+				Instance = null;
+				if (instance != null)
+				{
+					instance.cleanedUp = true;
+					try { CycleCountdownSettingsScreen.CloseForCleanup(); }
+					catch (Exception ex) { Debug.LogWarning("[OniPlus] CycleCountdown settings cleanup warning: " + ex.Message); }
+					try { CycleCountdownDecisionDialog.CloseForCleanup(); }
+					catch (Exception ex) { Debug.LogWarning("[OniPlus] CycleCountdown decision cleanup warning: " + ex.Message); }
+					instance.CleanupInternal();
+					if (instance.gameObject != null)
+						UnityEngine.Object.Destroy(instance.gameObject);
+				}
+				else
+				{
+					try { CycleCountdownSettingsScreen.CloseForCleanup(); } catch { }
+					try { CycleCountdownDecisionDialog.CloseForCleanup(); } catch { }
+				}
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown HUD cleanup warning: " + ex.Message);
+			}
+		}
+
+		internal static void OpenSettingsFromMainScreen()
+		{
+			try
+			{
+				EnsureCreated();
+				CycleCountdownHud instance = Instance;
+				if (instance == null)
+				{
+					Debug.LogWarning("[OniPlus] CycleCountdown settings cannot open: HUD instance unavailable.");
+					return;
+				}
+				instance.closedMainForSettings = true;
+				try
+				{
+					OniPlusMainScreen.CloseIfOpen();
+				}
+				finally
+				{
+					instance.closedMainForSettings = false;
+				}
+				instance.OpenSettingsInternal();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogError("[OniPlus] CycleCountdown open settings from main failed: " + ex);
+			}
+		}
+
+		internal static void PrepareForMainScreen()
+		{
+			try
+			{
+				try { CycleCountdownSettingsScreen.CloseForCleanup(); } catch { }
+				try { CycleCountdownDecisionDialog.CloseForCleanup(); } catch { }
+				CycleCountdownHud instance = Instance;
+				if (instance != null && !instance.cleanedUp)
+					instance.PrepareForMainScreenInternal();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown prepare main screen warning: " + ex.Message);
+			}
+		}
+
+		internal static void NotifyMainScreenClosed()
+		{
+			try
+			{
+				CycleCountdownHud instance = Instance;
+				if (instance == null || instance.cleanedUp || instance.closedMainForSettings)
+					return;
+				if (CycleCountdownSettingsScreen.IsOpen || CycleCountdownDecisionDialog.IsOpen)
+					return;
+				if (!instance.reminderDeferredForMain)
+					return;
+				instance.reminderDeferredForMain = false;
+				instance.RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+				instance.EvaluateCycle(false);
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown main screen close notification warning: " + ex.Message);
+			}
+		}
+
+		private void Initialize(RectTransform canvas)
+		{
+			canvasRect = canvas;
+			store = CycleCountdownUiSupport.LoadStore();
+			planner = new CycleReminderPlanner();
+			if (store.LoadedFromCorruptBackup)
+			{
+				Debug.LogWarning("[OniPlus] cycle-tasks.json was corrupt; backed up to '" + store.BackupFilePath
+					+ "' and fell back to built-in defaults. Reason: " + store.LoadWarning);
+			}
+			BuildCapsule();
+			EnsureDropdownRoot();
+			SubscribeNewDay();
+			lastDisplayCycle = CycleCountdownUiSupport.GetDisplayCycle();
+			RefreshBoard(lastDisplayCycle);
+			ApplyHudVisibility(store.Config.HudVisible);
+			UpdateCapsuleVisual();
+			Debug.Log("[OniPlus] CycleCountdown HUD created. Config=" + store.FilePath);
+		}
+
+		private void SubscribeNewDay()
+		{
+			if (newDaySubscription >= 0 || subscribedOnce && GameClock.Instance == null)
+				return;
+			try
+			{
+				GameClock clock = GameClock.Instance;
+				if (clock == null)
+					return;
+				newDaySubscription = clock.Subscribe((int)GameHashes.NewDay, OnNewDay);
+				subscribedOnce = true;
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown NewDay subscription failed; cycle polling remains active: " + ex.Message);
+			}
+		}
+
+		private void OnNewDay(object data)
+		{
+			if (cleanedUp || store == null)
+				return;
+			try
+			{
+				initialCheckDone = true;
+				RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+				EvaluateCycle(false);
+			}
+			catch (Exception ex)
+			{
+				LogErrorOnce(ex);
+			}
+		}
+
+		private void CleanupInternal()
+		{
+			if (newDaySubscription >= 0)
+			{
+				try
+				{
+					GameClock clock = GameClock.Instance;
+					if (clock != null)
+						clock.Unsubscribe(newDaySubscription);
+				}
+				catch (Exception ex)
+				{
+					Debug.LogWarning("[OniPlus] CycleCountdown NewDay unsubscription warning: " + ex.Message);
+				}
+				newDaySubscription = -1;
+			}
+			hover.ForceClose();
+			if (dropdownRoot != null)
+			{
+				dropdownRoot.gameObject.SetActive(false);
+				UnityEngine.Object.Destroy(dropdownRoot.gameObject);
+				dropdownRoot = null;
+			}
+			if (capsuleRect != null)
+			{
+				capsuleRect.gameObject.SetActive(false);
+				UnityEngine.Object.Destroy(capsuleRect.gameObject);
+				capsuleRect = null;
+			}
+			dropdownContent = null;
+			dropdownScroll = null;
+			dropdownHeader = null;
+			dropdownFooter = null;
+			capsuleImage = null;
+			capsuleOutline = null;
+			capsuleLabel = null;
+			canvasRect = null;
+		}
+
+		private void OnDestroy()
+		{
+			if (Instance == this)
+				Instance = null;
+			if (!cleanedUp)
+			{
+				cleanedUp = true;
+				try { CycleCountdownSettingsScreen.CloseForCleanup(); } catch { }
+				try { CycleCountdownDecisionDialog.CloseForCleanup(); } catch { }
+				try { CleanupInternal(); } catch { }
+			}
+		}
+
+		private void Update()
+		{
+			if (cleanedUp || store == null || canvasRect == null || capsuleRect == null)
+				return;
+			try
+			{
+				if (newDaySubscription < 0)
+					SubscribeNewDay();
+				int cycle = CycleCountdownUiSupport.GetDisplayCycle();
+				if (!initialCheckDone)
+				{
+					initialCheckDone = true;
+					RefreshBoard(cycle);
+					EvaluateCycle(true);
+				}
+				else if (cycle != lastDisplayCycle)
+				{
+					RefreshBoard(cycle);
+					EvaluateCycle(false);
+				}
+				bool visible = store.Config != null && store.Config.HudVisible;
+				if (visible != lastAppliedVisibility)
+					ApplyHudVisibility(visible);
+				if (!visible)
+				{
+					if (hover.IsOpen)
+					{
+						hover.ForceClose();
+						HideDropdown();
+					}
+					return;
+				}
+				LayoutHud(true);
+				UpdateCapsuleVisual();
+				UpdatePointerInteraction();
+			}
+			catch (Exception ex)
+			{
+				LogErrorOnce(ex);
+			}
+		}
+
+		private void LogErrorOnce(Exception ex)
+		{
+			if (errorLogged)
+				return;
+			errorLogged = true;
+			Debug.LogError("[OniPlus] CycleCountdown HUD update error: " + ex);
+		}
+
+		private void ApplyHudVisibility(bool visible)
+		{
+			lastAppliedVisibility = visible;
+			if (capsuleRootActive() != visible)
+				capsuleRect.gameObject.SetActive(visible);
+			if (!visible)
+			{
+				hover.ForceClose();
+				HideDropdown();
+			}
+		}
+
+		private bool capsuleRootActive()
+		{
+			return capsuleRect != null && capsuleRect.gameObject.activeSelf;
+		}
+
+		private CycleTaskBoard RefreshBoard(int displayCycle)
+		{
+			if (displayCycle <= 0)
+				displayCycle = CycleCountdownUiSupport.GetDisplayCycle();
+			lastDisplayCycle = displayCycle;
+			board = CycleTaskCalculator.BuildBoard(store.Config.ActiveTasks, displayCycle);
+			if (dropdownRoot != null && dropdownRoot.gameObject.activeSelf)
+			{
+				RebuildDropdownContent();
+				UiComponents.FinalizeLayout(dropdownRoot, dropdownContent);
+				LayoutHud(true);
+			}
+			return board;
+		}
+
+		internal CycleTaskBoard RefreshBoardNow()
+		{
+			if (cleanedUp)
+				return null;
+			return RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+		}
+
+		internal void RefreshFromStore()
+		{
+			if (cleanedUp)
+				return;
+			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+			if (lastAppliedVisibility != store.Config.HudVisible)
+				ApplyHudVisibility(store.Config.HudVisible);
+			UpdateCapsuleVisual();
+			LayoutHud(true);
+		}
+
+		private void UpdateCapsuleVisual()
+		{
+			if (capsuleImage == null || capsuleLabel == null || store == null || store.Config == null || board == null)
+				return;
+			CycleRgb rgb;
+			if (!board.HasPending)
+				rgb = CycleTaskCalculator.NeutralColor;
+			else if (board.HasOverduePending)
+				rgb = CycleTaskCalculator.OverduePulseColor(Time.unscaledTime);
+			else
+				rgb = board.NearestPending != null ? board.NearestPending.Color : CycleTaskCalculator.NeutralColor;
+			capsuleImage.color = CycleCountdownUiSupport.ToColor(rgb, 0.96f);
+			if (capsuleOutline != null)
+			{
+				CycleRgb highlight = CycleRgb.Lerp(rgb, new CycleRgb(1f, 1f, 1f), 0.35f);
+				capsuleOutline.effectColor = CycleCountdownUiSupport.ToColor(highlight, 0.90f);
+			}
+			capsuleLabel.color = CapsuleTextColor;
+			capsuleLabel.text = CycleTaskCalculator.BuildCapsuleText(store.Config, board);
+		}
+
+		private void EvaluateCycle(bool isInitialCheck)
+		{
+			if (cleanedUp || board == null || planner == null)
+				return;
+			if (OniPlusMainScreen.IsPanelOpen)
+			{
+				reminderDeferredForMain = board.HasOverduePending;
+				UpdateCapsuleVisual();
+				return;
+			}
+			if (!board.HasOverduePending)
+				reminderDeferredForMain = false;
+			CycleReminderDecision decision = planner.OnCycleCheck(board, lastDisplayCycle, isInitialCheck);
+			ApplyReminderDecision(decision);
+			UpdateCapsuleVisual();
+		}
+
+		private void ApplyReminderDecision(CycleReminderDecision decision)
+		{
+			if (cleanedUp)
+				return;
+			if (!decision.OpenDecision)
+				return;
+			if (CycleCountdownSettingsScreen.IsOpen || CycleCountdownDecisionDialog.IsOpen || OniPlusMainScreen.IsPanelOpen)
+				return;
+			OpenDecisionInternal(decision.PauseGame);
+		}
+
+		private void PauseIfNeeded()
+		{
+			try
+			{
+				SpeedControlScreen speed = SpeedControlScreen.Instance;
+				if (speed != null && !speed.IsPaused)
+				{
+					speed.Pause(false, false);
+					Debug.Log("[OniPlus] CycleCountdown auto-paused the colony for overdue tasks.");
+				}
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown auto-pause failed: " + ex.Message);
+			}
+		}
+
+		private void OpenDecisionInternal(bool pauseIfNeeded)
+		{
+			if (cleanedUp || CycleCountdownDecisionDialog.IsOpen || OniPlusMainScreen.IsPanelOpen)
+				return;
+			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+			if (board == null || !board.HasOverduePending)
+				return;
+			if (pauseIfNeeded)
+				PauseIfNeeded();
+			hover.ForceClose();
+			HideDropdown();
+			if (CycleCountdownDecisionDialog.Open(this, store, planner))
+				planner.OnDecisionOpened();
+		}
+
+		private void OpenSettingsInternal()
+		{
+			if (cleanedUp || store == null || planner == null)
+				return;
+			if (CycleCountdownDecisionDialog.IsOpen)
+			{
+				CycleCountdownDecisionDialog.CloseForCleanup();
+				CycleTaskBoard refreshed = RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+				planner.OnDecisionClosed(refreshed);
+			}
+			hover.ForceClose();
+			HideDropdown();
+			closedMainForSettings = true;
+			try
+			{
+				OniPlusMainScreen.CloseIfOpen();
+			}
+			finally
+			{
+				closedMainForSettings = false;
+			}
+			planner.SetSettingsOpen(true);
+			if (!CycleCountdownSettingsScreen.Open(this, store, planner))
+			{
+				planner.SetSettingsOpen(false);
+				Debug.LogWarning("[OniPlus] CycleCountdown settings screen could not be opened.");
+			}
+		}
+
+		private void PrepareForMainScreenInternal()
+		{
+			hover.ForceClose();
+			HideDropdown();
+			CancelDrag();
+			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+			planner.SetSettingsOpen(false);
+			planner.OnDecisionClosed(board);
+			reminderDeferredForMain = board != null && board.HasOverduePending;
+			UpdateCapsuleVisual();
+		}
+
+		internal void NotifySettingsClosed(bool allowAutoDecision)
+		{
+			if (cleanedUp || store == null || planner == null)
+				return;
+			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+			if (allowAutoDecision)
+			{
+				CycleReminderDecision decision = planner.OnSettingsClosed(board, lastDisplayCycle);
+				ApplyReminderDecision(decision);
+				if (reminderDeferredForMain && board != null && board.HasOverduePending && !planner.DecisionOpen
+					&& !CycleCountdownDecisionDialog.IsOpen && !OniPlusMainScreen.IsPanelOpen)
+				{
+					reminderDeferredForMain = false;
+					EvaluateCycle(false);
+				}
+				else if (planner.DecisionOpen || !board.HasOverduePending)
+				{
+					reminderDeferredForMain = false;
+				}
+			}
+			else
+			{
+				planner.SetSettingsOpen(false);
+			}
+			UpdateCapsuleVisual();
+		}
+
+		internal void NotifyDecisionClosed()
+		{
+			if (cleanedUp || store == null || planner == null)
+				return;
+			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+			planner.OnDecisionClosed(board);
+			UpdateCapsuleVisual();
+		}
+
+		internal CycleTaskBoard HandleDecisionAction()
+		{
+			if (cleanedUp)
+				return null;
+			CycleTaskBoard refreshed = RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+			UpdateCapsuleVisual();
+			return refreshed;
+		}
+
+		private void LayoutHud(bool forceLayout)
+		{
+			if (canvasRect == null || capsuleRect == null || store == null || store.Config == null)
+				return;
+			float canvasW = canvasRect.rect.width;
+			float canvasH = canvasRect.rect.height;
+			if (canvasW < 2f || canvasH < 2f)
+				return;
+			float capsuleWidth = Mathf.Min(CapsuleMaxWidth, Mathf.Max(260f, canvasW - 48f));
+			if (Mathf.Abs(capsuleRect.sizeDelta.x - capsuleWidth) > 0.5f || Mathf.Abs(capsuleRect.sizeDelta.y - CapsuleHeight) > 0.5f)
+				capsuleRect.sizeDelta = new Vector2(capsuleWidth, CapsuleHeight);
+
+			if (dragButton < 0)
+			{
+				float rangeX = Mathf.Max(1f, canvasW - capsuleWidth);
+				float rangeY = Mathf.Max(1f, canvasH - CapsuleHeight);
+				Vector2 desired;
+				if (store.Config.HudHasCustomPosition)
+				{
+					desired = new Vector2(CycleTaskCalculator.Clamp01(store.Config.HudXRatio) * rangeX,
+						CycleTaskCalculator.Clamp01(store.Config.HudYRatio) * rangeY);
+				}
+				else
+				{
+					desired = new Vector2(rangeX * 0.5f, canvasH - ComputeTopInset(canvasH) - CapsuleHeight);
+				}
+				desired.x = Mathf.Clamp(desired.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
+				desired.y = Mathf.Clamp(desired.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - CapsuleHeight - EdgeMargin));
+				if (forceLayout || (capsuleRect.anchoredPosition - desired).sqrMagnitude > 0.01f)
+					capsuleRect.anchoredPosition = desired;
+			}
+			else
+			{
+				Vector2 current = capsuleRect.anchoredPosition;
+				current.x = Mathf.Clamp(current.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
+				current.y = Mathf.Clamp(current.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - CapsuleHeight - EdgeMargin));
+				capsuleRect.anchoredPosition = current;
+			}
+
+			capsuleHoverRect = new Rect(capsuleRect.anchoredPosition.x, capsuleRect.anchoredPosition.y, capsuleWidth, CapsuleHeight);
+			if (dropdownRoot != null && dropdownRoot.gameObject.activeSelf)
+				PlaceDropdown(canvasW, canvasH);
+		}
+
+		private float ComputeTopInset(float canvasH)
+		{
+			float clearance = 0f;
+			TopLeftControlScreen topLeft = TopLeftControlScreen.Instance;
+			if (topLeft != null)
+				AccumulateTopClearance(topLeft.transform as RectTransform, canvasH, ref clearance);
+			NotificationScreen notification = NotificationScreen.Instance;
+			if (notification != null)
+				AccumulateTopClearance(notification.transform as RectTransform, canvasH, ref clearance);
+			if (clearance <= 0f)
+				return Mathf.Min(DefaultTopInset, canvasH * 0.15f);
+			return Mathf.Clamp(clearance + 10f, 64f, Mathf.Max(64f, canvasH * 0.28f));
+		}
+
+		private void AccumulateTopClearance(RectTransform target, float canvasH, ref float clearance)
+		{
+			Rect rect;
+			if (!TryGetLocalRect(target, out rect))
+				return;
+			if (rect.height < 0.5f || rect.height > canvasH * 0.30f || rect.yMax < canvasH * 0.75f)
+				return;
+			float fromTop = canvasH - rect.yMin;
+			if (fromTop > clearance)
+				clearance = fromTop;
+		}
+
+		private bool TryGetLocalRect(RectTransform target, out Rect result)
+		{
+			result = new Rect();
+			if (target == null || canvasRect == null || !target.gameObject.activeInHierarchy)
+				return false;
+			target.GetWorldCorners(cornerBuffer);
+			float offsetX = canvasRect.pivot.x * canvasRect.rect.width;
+			float offsetY = canvasRect.pivot.y * canvasRect.rect.height;
+			float minX = float.MaxValue;
+			float minY = float.MaxValue;
+			float maxX = float.MinValue;
+			float maxY = float.MinValue;
+			for (int i = 0; i < 4; i++)
+			{
+				Vector3 local = canvasRect.InverseTransformPoint(cornerBuffer[i]);
+				float x = local.x + offsetX;
+				float y = local.y + offsetY;
+				if (x < minX) minX = x;
+				if (x > maxX) maxX = x;
+				if (y < minY) minY = y;
+				if (y > maxY) maxY = y;
+			}
+			if (maxX - minX < 0.5f || maxY - minY < 0.5f)
+				return false;
+			result = Rect.MinMaxRect(minX, minY, maxX, maxY);
+			return true;
+		}
+
+		private void PlaceDropdown(float canvasW, float canvasH)
+		{
+			float width = Mathf.Min(dropdownWidth, Mathf.Max(200f, canvasW - EdgeMargin * 2f));
+			float height = Mathf.Min(dropdownHeight, Mathf.Max(100f, canvasH - EdgeMargin * 2f));
+			float capX = capsuleRect.anchoredPosition.x;
+			float capY = capsuleRect.anchoredPosition.y;
+			float capW = capsuleRect.sizeDelta.x;
+			float x = Mathf.Clamp(capX + (capW - width) * 0.5f, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - width - EdgeMargin));
+			float belowY = capY - HoverGap - height;
+			bool below = belowY >= EdgeMargin;
+			float y = below ? belowY : Mathf.Clamp(capY + CapsuleHeight + HoverGap, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - height - EdgeMargin));
+			dropdownRoot.sizeDelta = new Vector2(width, height);
+			dropdownRoot.anchoredPosition = new Vector2(x, y);
+			dropdownHoverRect = new Rect(x, y, width, height);
+			float capMinX = capX;
+			float capMaxX = capX + capW;
+			float bridgeMinX = Mathf.Max(capMinX, x) + 6f;
+			float bridgeMaxX = Mathf.Min(capMaxX, x + width) - 6f;
+			if (bridgeMaxX <= bridgeMinX)
+			{
+				float center = (capX + capW * 0.5f + x + width * 0.5f) * 0.5f;
+				bridgeMinX = center - 36f;
+				bridgeMaxX = center + 36f;
+			}
+			float bridgeMinY = below ? y + height : capY + CapsuleHeight;
+			float bridgeMaxY = below ? capY : y;
+			if (bridgeMaxY < bridgeMinY)
+				bridgeMaxY = bridgeMinY;
+			bridgeHoverRect = Rect.MinMaxRect(
+				Mathf.Clamp(bridgeMinX, 0f, canvasW), Mathf.Clamp(bridgeMinY, 0f, canvasH),
+				Mathf.Clamp(bridgeMaxX, 0f, canvasW), Mathf.Clamp(bridgeMaxY, 0f, canvasH));
+		}
+
+		private void UpdatePointerInteraction()
+		{
+			if (store == null || store.Config == null || !store.Config.HudVisible || capsuleRect == null)
+				return;
+			if (OniPlusMainScreen.IsPanelOpen || CycleCountdownSettingsScreen.IsOpen || CycleCountdownDecisionDialog.IsOpen)
+			{
+				if (dragButton >= 0)
+					CancelDrag();
+				if (hover.IsOpen)
+				{
+					hover.ForceClose();
+					HideDropdown();
+				}
+				return;
+			}
+
+			Vector2 mouse = Input.mousePosition;
+			Vector2 pointer = ScreenToCanvasLocal(mouse);
+			if (dragButton >= 0)
+			{
+				TickDrag(mouse);
+				return;
+			}
+			bool overCapsule = InsideExpanded(capsuleHoverRect, pointer, 2f);
+			bool overDropdown = hover.IsOpen && (InsideExpanded(dropdownHoverRect, pointer, 1f) || InsideExpanded(bridgeHoverRect, pointer, 1f));
+			bool inside = overCapsule || overDropdown;
+			if (inside)
+			{
+				if (!hover.IsOpen)
+				{
+					hover.Enter();
+					ShowDropdown();
+				}
+				else
+				{
+					hover.Stay();
+				}
+			}
+			else if (hover.IsOpen)
+			{
+				if (hover.Tick(false, Time.unscaledDeltaTime))
+					HideDropdown();
+			}
+
+			if (overCapsule)
+			{
+				if (Input.GetMouseButtonDown(1))
+					BeginDrag(1, mouse, false);
+				else if (Input.GetMouseButtonDown(0))
+					BeginDrag(0, mouse, true);
+			}
+		}
+
+		private static bool InsideExpanded(Rect rect, Vector2 point, float padding)
+		{
+			return point.x >= rect.xMin - padding && point.x <= rect.xMax + padding
+				&& point.y >= rect.yMin - padding && point.y <= rect.yMax + padding;
+		}
+
+		private void BeginDrag(int button, Vector2 mouse, bool allowClick)
+		{
+			if (capsuleRect == null)
+				return;
+			dragButton = button;
+			dragAllowClick = allowClick;
+			dragMoved = false;
+			dragStartMouse = mouse;
+			dragStartPosition = capsuleRect.anchoredPosition;
+			if (hover.IsOpen)
+			{
+				hover.ForceClose();
+				HideDropdown();
+			}
+		}
+
+		private void TickDrag(Vector2 mouse)
+		{
+			if (dragButton < 0)
+				return;
+			if (!Input.GetMouseButton(dragButton))
+			{
+				EndDrag(true);
+				return;
+			}
+			Vector2 delta = mouse - dragStartMouse;
+			if (!dragMoved && delta.sqrMagnitude >= DragThresholdPx * DragThresholdPx)
+				dragMoved = true;
+			if (!dragMoved)
+				return;
+			if (canvasRect == null || capsuleRect == null)
+				return;
+			float canvasW = canvasRect.rect.width;
+			float canvasH = canvasRect.rect.height;
+			float capsuleWidth = capsuleRect.sizeDelta.x;
+			Vector2 localDelta = ScreenDeltaToLocal(delta);
+			Vector2 position = dragStartPosition + localDelta;
+			position.x = Mathf.Clamp(position.x, EdgeMargin, Mathf.Max(EdgeMargin, canvasW - capsuleWidth - EdgeMargin));
+			position.y = Mathf.Clamp(position.y, EdgeMargin, Mathf.Max(EdgeMargin, canvasH - CapsuleHeight - EdgeMargin));
+			capsuleRect.anchoredPosition = position;
+			capsuleHoverRect = new Rect(position.x, position.y, capsuleWidth, CapsuleHeight);
+		}
+
+		private void EndDrag(bool allowClick)
+		{
+			int button = dragButton;
+			bool moved = dragMoved;
+			bool clickAllowed = dragAllowClick;
+			dragButton = -1;
+			dragMoved = false;
+			dragAllowClick = false;
+			if (moved)
+			{
+				SaveCurrentPosition();
+				return;
+			}
+			if (allowClick && clickAllowed && button == 0 && !cleanedUp)
+				HandleCapsuleClick();
+		}
+
+		private void CancelDrag()
+		{
+			bool moved = dragMoved;
+			dragButton = -1;
+			dragMoved = false;
+			dragAllowClick = false;
+			if (moved)
+				SaveCurrentPosition();
+		}
+
+		private void SaveCurrentPosition()
+		{
+			if (store == null || canvasRect == null || capsuleRect == null)
+				return;
+			float canvasW = canvasRect.rect.width;
+			float canvasH = canvasRect.rect.height;
+			float rangeX = Mathf.Max(1f, canvasW - capsuleRect.sizeDelta.x);
+			float rangeY = Mathf.Max(1f, canvasH - CapsuleHeight);
+			float nx = Mathf.Clamp01(capsuleRect.anchoredPosition.x / rangeX);
+			float ny = Mathf.Clamp01(capsuleRect.anchoredPosition.y / rangeY);
+			bool saved = store.SetHudPosition(nx, ny);
+			if (!saved)
+				Debug.LogWarning("[OniPlus] CycleCountdown HUD position save warning: " + store.LastError);
+			else
+				Debug.Log("[OniPlus] CycleCountdown HUD position saved: x=" + nx.ToString("0.000") + " y=" + ny.ToString("0.000"));
+		}
+
+		private void HandleCapsuleClick()
+		{
+			if (cleanedUp || store == null)
+				return;
+			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
+			if (board != null && board.HasOverduePending)
+				OpenDecisionInternal(true);
+			else
+				OpenSettingsInternal();
+		}
+
+		private Vector2 ScreenToCanvasLocal(Vector2 screenPoint)
+		{
+			float canvasW = canvasRect.rect.width;
+			float canvasH = canvasRect.rect.height;
+			canvasRect.GetWorldCorners(cornerBuffer);
+			Vector3 bottomLeft = cornerBuffer[0];
+			Vector3 topRight = cornerBuffer[2];
+			float screenW = topRight.x - bottomLeft.x;
+			float screenH = topRight.y - bottomLeft.y;
+			if (Mathf.Abs(screenW) < 0.01f || Mathf.Abs(screenH) < 0.01f)
+			{
+				float u = Screen.width > 0 ? screenPoint.x / Screen.width : 0f;
+				float v = Screen.height > 0 ? screenPoint.y / Screen.height : 0f;
+				return new Vector2(u * canvasW, v * canvasH);
+			}
+			return new Vector2((screenPoint.x - bottomLeft.x) / screenW * canvasW, (screenPoint.y - bottomLeft.y) / screenH * canvasH);
+		}
+
+		private Vector2 ScreenDeltaToLocal(Vector2 screenDelta)
+		{
+			float canvasW = canvasRect.rect.width;
+			float canvasH = canvasRect.rect.height;
+			canvasRect.GetWorldCorners(cornerBuffer);
+			Vector3 bottomLeft = cornerBuffer[0];
+			Vector3 topRight = cornerBuffer[2];
+			float screenW = topRight.x - bottomLeft.x;
+			float screenH = topRight.y - bottomLeft.y;
+			if (Mathf.Abs(screenW) < 0.01f)
+				screenW = Screen.width;
+			if (Mathf.Abs(screenH) < 0.01f)
+				screenH = Screen.height;
+			float scaleX = screenW > 0.01f ? canvasW / screenW : 1f;
+			float scaleY = screenH > 0.01f ? canvasH / screenH : 1f;
+			return new Vector2(screenDelta.x * scaleX, screenDelta.y * scaleY);
+		}
+	}
+}

@@ -1,0 +1,444 @@
+using System;
+using System.IO;
+using OniPlus.CycleCountdown;
+using Xunit;
+
+namespace OniPlus.Tests
+{
+	public sealed class CycleCountdownStoreTests : IDisposable
+	{
+		private readonly string tempRoot;
+		private readonly string appRoot;
+		private readonly string configPath;
+
+		public CycleCountdownStoreTests()
+		{
+			tempRoot = Path.Combine(Path.GetTempPath(), "oniplus-cycle-tests-" + Guid.NewGuid().ToString("N"));
+			Directory.CreateDirectory(tempRoot);
+			appRoot = Path.Combine(tempRoot, "AppRoot");
+			configPath = CycleTaskStore.ResolveConfigPath(() => appRoot);
+		}
+
+		public void Dispose()
+		{
+			try { Directory.Delete(tempRoot, true); } catch { }
+		}
+
+		[Fact]
+		public void ResolveConfigPath_IsAppRootOniPlusPrivateAndSaveIndependent()
+		{
+			Assert.Equal(Path.Combine(appRoot, "OniPlus", "cycle-tasks.json"), configPath);
+			string otherRoot = Path.Combine(tempRoot, "OtherAppRoot");
+			string otherPath = CycleTaskStore.ResolveConfigPath(() => otherRoot);
+			Assert.NotEqual(configPath, otherPath);
+			Assert.DoesNotContain("save", configPath, StringComparison.OrdinalIgnoreCase);
+
+			CycleTaskStore first = CycleTaskStore.Load(() => appRoot);
+			Assert.True(first.AddTask(12, CycleTaskDefaults.SurvivalCategoryId, "仅属于 AppRoot A", ""));
+			Assert.True(first.Save());
+			string saveA = File.ReadAllText(configPath);
+
+			CycleTaskStore second = CycleTaskStore.Load(() => otherRoot);
+			Assert.Equal(5, second.Config.ActiveTasks.Count);
+			Assert.True(second.Save());
+			Assert.True(File.Exists(otherPath));
+			Assert.DoesNotContain("仅属于 AppRoot A", File.ReadAllText(otherPath), StringComparison.Ordinal);
+
+			Assert.True(second.AddTask(13, CycleTaskDefaults.SurvivalCategoryId, "仅属于 AppRoot B", ""));
+			Assert.True(second.Save());
+			Assert.DoesNotContain("仅属于 AppRoot B", File.ReadAllText(configPath), StringComparison.Ordinal);
+			Assert.Equal(saveA, File.ReadAllText(configPath));
+			Assert.Contains("AppRoot", Path.GetDirectoryName(configPath), StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void ResolveConfigPath_HandlesNullAndThrowingProviderSafely()
+		{
+			Assert.Equal(string.Empty, CycleTaskStore.ResolveConfigPath(() => throw new InvalidOperationException("no root")));
+			CycleTaskStore store = CycleTaskStore.LoadFrom(string.Empty);
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+			Assert.False(store.Save());
+			Assert.False(store.LastSaveSucceeded);
+			Assert.NotEqual(string.Empty, store.LastError);
+		}
+
+		[Fact]
+		public void SaveAndLoad_RoundTripsTemplatesCategoriesTasksStatusesAndHud()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.LoadedFromCorruptBackup == false);
+			Assert.True(store.AddCustomCategory("核能专项", "#F472B6", out string customId));
+			Assert.Equal("#F472B6", store.Config.FindCategory(customId).ColorHex);
+			Assert.False(store.Config.FindCategory(customId).BuiltIn);
+
+			Assert.True(store.AddTask(25, customId, "新建自定义任务", "备注内容"));
+			CycleTaskItem added = store.Config.ActiveTasks.Find(t => t.Title == "新建自定义任务");
+			Assert.NotNull(added);
+			Assert.True(added.CreatedOrder > 5);
+			Assert.Equal(6, added.CreatedOrder);
+
+			Assert.True(store.MarkCompleted(store.Config.ActiveTasks[0].Id));
+			Assert.True(store.MarkSkipped(store.Config.ActiveTasks[1].Id));
+			Assert.True(store.SnoozeTask(store.Config.ActiveTasks[2].Id, 12));
+			Assert.True(store.SetHudVisible(false));
+			Assert.True(store.SetHudPosition(0.25f, 0.75f));
+			Assert.True(store.LastSaveSucceeded);
+			Assert.True(File.Exists(configPath));
+			Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(configPath), "*.tmp-*"));
+
+			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.False(loaded.LoadedFromCorruptBackup);
+			Assert.Equal(store.Config.ActiveTemplateId, loaded.Config.ActiveTemplateId);
+			Assert.Equal(store.Config.NextCreatedOrder, loaded.Config.NextCreatedOrder);
+			Assert.False(loaded.Config.HudVisible);
+			Assert.True(loaded.Config.HudHasCustomPosition);
+			Assert.Equal(0.25f, loaded.Config.HudXRatio, 4);
+			Assert.Equal(0.75f, loaded.Config.HudYRatio, 4);
+			Assert.Equal(3, loaded.Config.Templates.Count);
+			Assert.Equal(6, loaded.Config.Categories.Count);
+			CycleCategory loadedCategory = loaded.Config.FindCategory(customId);
+			Assert.NotNull(loadedCategory);
+			Assert.Equal("核能专项", loadedCategory.Label);
+			Assert.Equal("#F472B6", loadedCategory.ColorHex);
+			Assert.False(loadedCategory.BuiltIn);
+
+			Assert.Equal(6, loaded.Config.ActiveTasks.Count);
+			Assert.Equal(CycleTaskStatus.Completed, loaded.Config.ActiveTasks[0].Status);
+			Assert.Equal(CycleTaskStatus.Skipped, loaded.Config.ActiveTasks[1].Status);
+			CycleTaskItem snoozed = loaded.Config.ActiveTasks[2];
+			Assert.Equal(55, snoozed.TargetCycle);
+			Assert.Equal(50, snoozed.SpanStartCycle);
+			Assert.Equal(5, snoozed.Span);
+			Assert.Equal(1, snoozed.SnoozeCount);
+			CycleTaskItem loadedAdded = loaded.Config.ActiveTasks[5];
+			Assert.Equal(25, loadedAdded.TargetCycle);
+			Assert.Equal(customId, loadedAdded.CategoryId);
+			Assert.Equal("备注内容", loadedAdded.Note);
+			Assert.Equal(CycleTaskStatus.Pending, loadedAdded.Status);
+
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(loaded.Config.ActiveTasks, 12);
+			Assert.False(board.HasOverduePending);
+			Assert.Equal("task-1", board.NearestPending.Task.Id);
+			Assert.Equal(25, board.NearestPending.TargetCycle);
+			Assert.Equal(13, board.NearestPending.Remaining);
+		}
+
+		[Fact]
+		public void EmptyActiveTaskList_RoundTripsWithoutRepopulatingFromTemplate()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			for (int i = store.Config.ActiveTasks.Count - 1; i >= 0; i--)
+				Assert.True(store.DeleteTask(store.Config.ActiveTasks[i].Id));
+			Assert.Empty(store.Config.ActiveTasks);
+			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Empty(loaded.Config.ActiveTasks);
+			Assert.Equal(5, loaded.Config.FindTemplate(CycleTaskDefaults.StandardTemplateId).Tasks.Count);
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(loaded.Config.ActiveTasks, 1);
+			Assert.Equal("无待办", CycleTaskCalculator.BuildCapsuleText(loaded.Config, board));
+		}
+
+		[Fact]
+		public void CorruptJson_IsBackedUp_AndStoreFallsBackToBuiltInDefaults()
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(configPath));
+			File.WriteAllText(configPath, "{ this is not valid json !!! " );
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.LoadedFromCorruptBackup);
+			Assert.True(File.Exists(store.BackupFilePath));
+			Assert.Contains("cycle-tasks.corrupt-", Path.GetFileName(store.BackupFilePath));
+			Assert.Equal("{ this is not valid json !!! ", File.ReadAllText(store.BackupFilePath));
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, store.Config.ActiveTemplateId);
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+			Assert.Equal(3, store.Config.Templates.Count);
+			Assert.Equal(5, store.Config.Categories.Count);
+			Assert.Equal(new[] { 10, 30, 50, 80, 100 }, store.Config.ActiveTasks.ConvertAll(t => t.TargetCycle).ToArray());
+
+			// Saving after fallback heals the main file and then loads cleanly.
+			Assert.True(store.Save());
+			CycleTaskStore healed = CycleTaskStore.LoadFrom(configPath);
+			Assert.False(healed.LoadedFromCorruptBackup);
+			Assert.Equal(5, healed.Config.ActiveTasks.Count);
+			Assert.True(File.Exists(store.BackupFilePath));
+			Assert.StartsWith("#", store.Config.Categories[0].ColorHex);
+		}
+
+		[Fact]
+		public void UnsupportedSchemaOrMissingArrays_AreBackedUpAndFallBack()
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(configPath));
+			File.WriteAllText(configPath, "{\"schema_version\":999,\"templates\":[],\"categories\":[]}");
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.LoadedFromCorruptBackup);
+			Assert.True(File.Exists(store.BackupFilePath));
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+			Assert.Contains("schema_version", store.LoadWarning);
+
+			File.WriteAllText(configPath, "{ \"schema_version\": 1 }");
+			CycleTaskStore second = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(second.LoadedFromCorruptBackup);
+			Assert.NotEqual(store.BackupFilePath, second.BackupFilePath);
+			Assert.Equal(3, second.Config.Templates.Count);
+		}
+
+		[Fact]
+		public void TemplateSwitching_SaveAsNew_Blank_DuplicateAndDelete_WorkAndPersist()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.CompactTemplateId));
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, store.Config.ActiveTemplateId);
+			Assert.Equal(new[] { 15, 35, 60, 90 }, store.Config.ActiveTasks.ConvertAll(t => t.TargetCycle).ToArray());
+
+			Assert.True(store.AddTask(110, CycleTaskDefaults.ExplorationCategoryId, "自定义延长任务", ""));
+			Assert.True(store.MarkCompleted(store.Config.ActiveTasks[0].Id));
+			Assert.True(store.SaveCurrentToTemplate());
+			CycleTemplate compact = store.Config.FindTemplate(CycleTaskDefaults.CompactTemplateId);
+			Assert.Equal(5, compact.Tasks.Count);
+			Assert.Contains(compact.Tasks, t => t.Title == "自定义延长任务" && t.TargetCycle == 110);
+			Assert.All(compact.Tasks, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+
+			Assert.True(store.SaveAsNewTemplate("我的节奏"));
+			string newTemplateId = store.Config.ActiveTemplateId;
+			Assert.NotEqual(CycleTaskDefaults.CompactTemplateId, newTemplateId);
+			CycleTemplate newTemplate = store.Config.FindTemplate(newTemplateId);
+			Assert.NotNull(newTemplate);
+			Assert.Equal("我的节奏", newTemplate.Name);
+			Assert.False(newTemplate.BuiltIn);
+			Assert.Equal(5, newTemplate.Tasks.Count);
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+
+			Assert.True(store.CreateBlankTemplate("空白定制"));
+			string blankId = store.Config.ActiveTemplateId;
+			Assert.Empty(store.Config.ActiveTasks);
+			Assert.Empty(store.Config.FindTemplate(blankId).Tasks);
+			Assert.True(store.AddTask(7, CycleTaskDefaults.CustomCategoryId, "定制第一步", ""));
+
+			// Switch back to compact loads its saved template structure and resets runtime progress.
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.CompactTemplateId));
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+			Assert.All(store.Config.ActiveTasks, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.True(store.SwitchTemplate(blankId));
+			Assert.Empty(store.Config.ActiveTasks);
+
+			Assert.False(store.DeleteTemplate("does-not-exist"));
+			Assert.True(store.DeleteTemplate(blankId));
+			Assert.Null(store.Config.FindTemplate(blankId));
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, store.Config.ActiveTemplateId);
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+
+			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Null(loaded.Config.FindTemplate(blankId));
+			Assert.NotNull(loaded.Config.FindTemplate(newTemplateId));
+			Assert.Equal(5, loaded.Config.FindTemplate(CycleTaskDefaults.CompactTemplateId).Tasks.Count);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, loaded.Config.ActiveTemplateId);
+
+			// Deleting down to the last remaining template is rejected.
+			foreach (CycleTemplate template in loaded.Config.Templates.ToArray())
+			{
+				if (loaded.Config.Templates.Count > 1)
+					Assert.True(loaded.DeleteTemplate(template.Id), template.Id);
+			}
+			Assert.Single(loaded.Config.Templates);
+			Assert.False(loaded.DeleteTemplate(loaded.Config.Templates[0].Id));
+			Assert.NotEqual(string.Empty, loaded.LastError);
+		}
+
+		[Fact]
+		public void SaveAsNewTemplate_RejectsBlankName_AndExistingTemplateIsUntouched()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			int templateCount = store.Config.Templates.Count;
+			Assert.False(store.SaveAsNewTemplate(""));
+			Assert.False(store.SaveAsNewTemplate("   "));
+			Assert.False(store.CreateBlankTemplate(null));
+			Assert.Equal(templateCount, store.Config.Templates.Count);
+			Assert.NotEqual(string.Empty, store.LastError);
+		}
+
+		[Fact]
+		public void ResetAllProgress_ClearsStatusesAndSnooze_KeepingCurrentTaskList()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.MarkCompleted(store.Config.ActiveTasks[0].Id));
+			Assert.True(store.MarkSkipped(store.Config.ActiveTasks[1].Id));
+			Assert.True(store.SnoozeTask(store.Config.ActiveTasks[2].Id, 12));
+			Assert.True(store.AddTask(15, CycleTaskDefaults.SurvivalCategoryId, "临时任务", ""));
+
+			Assert.True(store.ResetAllProgress());
+			Assert.Equal(6, store.Config.ActiveTasks.Count);
+			Assert.All(store.Config.ActiveTasks, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.All(store.Config.ActiveTasks, t => Assert.Equal(0, t.SnoozeCount));
+			Assert.All(store.Config.ActiveTasks, t => Assert.Equal(0, t.Span));
+			Assert.All(store.Config.ActiveTasks, t => Assert.Equal(0, t.SpanStartCycle));
+			Assert.Equal(new[] { 10, 30, 50, 80, 100, 15 }, store.Config.ActiveTasks.ConvertAll(t => t.TargetCycle).ToArray());
+			Assert.Contains(store.Config.ActiveTasks, t => t.Title == "临时任务");
+
+			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.All(loaded.Config.ActiveTasks, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.Equal(6, loaded.Config.ActiveTasks.Count);
+		}
+
+		[Fact]
+		public void CustomCategory_ValidationRejectsBlankDuplicateAndBadColor_AndAcceptsValid()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.False(store.AddCustomCategory("", "#112233", out _));
+			Assert.False(store.AddCustomCategory("   ", "#112233", out _));
+			Assert.False(store.AddCustomCategory("生存基建", "#112233", out _));
+			Assert.False(store.AddCustomCategory("坏颜色", "red", out _));
+			Assert.False(store.AddCustomCategory("坏颜色2", "#12345", out _));
+			Assert.Equal(5, store.Config.Categories.Count);
+
+			Assert.True(store.AddCustomCategory("核能专项", "", out string autoColorId));
+			CycleCategory autoColor = store.Config.FindCategory(autoColorId);
+			Assert.NotNull(autoColor);
+			Assert.Contains(autoColor.ColorHex, CycleTaskDefaults.CustomCategoryPalette);
+			Assert.False(store.AddCustomCategory("核能专项", "#112233", out _));
+
+			Assert.True(store.AddCustomCategory("物流优化", "#38bdf8", out string explicitId));
+			Assert.Equal("#38BDF8", store.Config.FindCategory(explicitId).ColorHex);
+			Assert.NotEqual(autoColorId, explicitId);
+			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Equal("物流优化", loaded.Config.FindCategory(explicitId).Label);
+			Assert.Equal(7, loaded.Config.Categories.Count);
+		}
+
+		[Theory]
+		[InlineData("", false)]
+		[InlineData("   ", false)]
+		[InlineData("0", false)]
+		[InlineData("-3", false)]
+		[InlineData("3.5", false)]
+		[InlineData("abc", false)]
+		[InlineData("+5", false)]
+		[InlineData("1e3", false)]
+		[InlineData("999999999999999999999999", false)]
+		[InlineData("1", true)]
+		[InlineData("10", true)]
+		[InlineData(" 42 ", true)]
+		[InlineData("007", true)]
+		public void Validator_TryParseTargetCycle_AcceptsOnlyPositiveIntegers(string text, bool expected)
+		{
+			bool ok = CycleTaskValidator.TryParseTargetCycle(text, out int parsed, out string error);
+			Assert.Equal(expected, ok);
+			if (expected)
+			{
+				Assert.True(parsed > 0);
+				Assert.Equal(string.Empty, error);
+			}
+			else
+			{
+				Assert.Equal(0, parsed);
+				Assert.NotEqual(string.Empty, error);
+			}
+		}
+
+		[Fact]
+		public void AddTask_RejectsInvalidTargetTitleCategory_AndKeepsStateUnchanged()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.False(store.AddTask(0, CycleTaskDefaults.SurvivalCategoryId, "零周期", ""));
+			Assert.False(store.AddTask(-5, CycleTaskDefaults.SurvivalCategoryId, "负周期", ""));
+			Assert.False(store.AddTask(10, CycleTaskDefaults.SurvivalCategoryId, "", ""));
+			Assert.False(store.AddTask(10, CycleTaskDefaults.SurvivalCategoryId, "   ", ""));
+			Assert.False(store.AddTask(10, "no-such-category", "坏分类", ""));
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+			Assert.Equal(6, store.Config.NextCreatedOrder);
+			Assert.Equal(0, store.Revision);
+			Assert.NotEqual(string.Empty, store.LastError);
+			Assert.False(File.Exists(configPath));
+			Assert.False(store.UpdateTask("missing", 10, CycleTaskDefaults.SurvivalCategoryId, "标题", ""));
+			Assert.False(store.UpdateTask(store.Config.ActiveTasks[0].Id, 0, CycleTaskDefaults.SurvivalCategoryId, "标题", ""));
+			Assert.False(store.UpdateTask(store.Config.ActiveTasks[0].Id, 15, CycleTaskDefaults.SurvivalCategoryId, " ", ""));
+			Assert.False(store.UpdateTask(store.Config.ActiveTasks[0].Id, 15, "missing", "标题", ""));
+			Assert.Equal(10, store.Config.ActiveTasks[0].TargetCycle);
+			Assert.Equal("基础厕所水泵与食物稳定", store.Config.ActiveTasks[0].Title);
+		}
+
+		[Fact]
+		public void UpdateTask_ChangesFields_ClearsSnoozeOverride_AndAllocatesUniqueIds()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			string firstId = store.Config.ActiveTasks[0].Id;
+			Assert.True(store.SnoozeTask(firstId, 10));
+			Assert.True(store.AddCustomCategory("新分类", "#ABCDEF", out string categoryId));
+			Assert.True(store.UpdateTask(firstId, 18, categoryId, "  改后的任务  ", "  备注  "));
+			CycleTaskItem edited = store.Config.ActiveTasks[0];
+			Assert.Equal(18, edited.TargetCycle);
+			Assert.Equal(categoryId, edited.CategoryId);
+			Assert.Equal("改后的任务", edited.Title);
+			Assert.Equal("备注", edited.Note);
+			Assert.Equal(1, edited.CreatedOrder);
+			Assert.Equal(0, edited.SnoozeCount);
+			Assert.Equal(0, edited.Span);
+			Assert.Equal(0, edited.SpanStartCycle);
+
+			Assert.True(store.AddTask(18, categoryId, "同周期二号", ""));
+			string secondId = store.Config.ActiveTasks[store.Config.ActiveTasks.Count - 1].Id;
+			Assert.NotEqual(firstId, secondId);
+			Assert.True(store.AddTask(18, categoryId, "同周期三号", ""));
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(store.Config.ActiveTasks, 1);
+			Assert.Equal(firstId, board.Tasks[0].Task.Id);
+			Assert.Equal(secondId, board.Tasks[1].Task.Id);
+		}
+
+		[Fact]
+		public void SnoozeAndStatusOperations_PersistAndRejectMissingOrInvalidInput()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			string firstId = store.Config.ActiveTasks[0].Id;
+			Assert.False(store.SnoozeTask("missing", 12));
+			Assert.False(store.SnoozeTask(firstId, 0));
+			Assert.False(store.MarkCompleted("missing"));
+			Assert.False(store.DeleteTask("missing"));
+			Assert.False(store.SetHudPosition(float.NaN, 0.5f));
+			Assert.False(store.SetHudPosition(0.5f, float.PositiveInfinity));
+			Assert.Equal(10, store.Config.ActiveTasks[0].TargetCycle);
+
+			Assert.True(store.SnoozeTask(firstId, 13));
+			CycleTaskItem snoozed = store.Config.ActiveTasks[0];
+			Assert.Equal(18, snoozed.TargetCycle);
+			Assert.Equal(13, snoozed.SpanStartCycle);
+			Assert.Equal(5, snoozed.Span);
+			Assert.Equal(1, snoozed.SnoozeCount);
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(store.Config.ActiveTasks, 13);
+			Assert.True(board.NearestPending.Ratio > 0f);
+			Assert.False(board.NearestPending.IsOverdue);
+
+			Assert.True(store.SnoozeTask(firstId, 20));
+			Assert.Equal(25, snoozed.TargetCycle);
+			Assert.Equal(20, snoozed.SpanStartCycle);
+			Assert.Equal(5, snoozed.Span);
+			Assert.Equal(2, snoozed.SnoozeCount);
+
+			Assert.True(store.MarkSkipped(firstId));
+			Assert.Equal(CycleTaskStatus.Skipped, snoozed.Status);
+			Assert.True(store.RestorePending(firstId));
+			Assert.Equal(CycleTaskStatus.Pending, snoozed.Status);
+			Assert.True(store.MarkCompleted(firstId));
+			Assert.Equal(CycleTaskStatus.Completed, snoozed.Status);
+
+			Assert.True(store.SetHudPosition(-3f, 9f));
+			Assert.Equal(0f, store.Config.HudXRatio);
+			Assert.Equal(1f, store.Config.HudYRatio);
+
+			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Equal(CycleTaskStatus.Completed, loaded.Config.ActiveTasks[0].Status);
+			Assert.Equal(25, loaded.Config.ActiveTasks[0].TargetCycle);
+			Assert.Equal(2, loaded.Config.ActiveTasks[0].SnoozeCount);
+			Assert.Equal(5, loaded.Config.ActiveTasks[0].Span);
+			Assert.Equal(20, loaded.Config.ActiveTasks[0].SpanStartCycle);
+		}
+
+		[Fact]
+		public void InvalidTemplateOperations_AreRejected()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.False(store.SwitchTemplate("no-such-template"));
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, store.Config.ActiveTemplateId);
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+			Assert.True(store.MarkCompleted(store.Config.ActiveTasks[0].Id));
+			Assert.False(store.SwitchTemplate(""));
+			Assert.Equal(CycleTaskStatus.Completed, store.Config.ActiveTasks[0].Status);
+		}
+	}
+}

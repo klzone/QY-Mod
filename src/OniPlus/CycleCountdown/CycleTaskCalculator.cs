@@ -1,0 +1,315 @@
+using System;
+using System.Collections.Generic;
+
+namespace OniPlus.CycleCountdown
+{
+	/// <summary>
+	/// Pure deterministic countdown calculations: cycle alignment, task spans,
+	/// proportional color zones, sorting, due detection, snooze target, unscaled
+	/// overdue pulse and the one-second hover-close state machine.
+	/// </summary>
+	internal static class CycleTaskCalculator
+	{
+		internal const int SnoozeStep = 5;
+		internal const float UrgentUpperRatio = 0.20f;
+		internal const float WarningUpperRatio = 0.50f;
+		internal const float HoverCloseDelaySeconds = 1.0f;
+		internal const double OverduePulsePeriodSeconds = 0.8;
+
+		// Red -> deep orange -> amber yellow -> safe teal as ratio rises from 0 to 1.
+		internal static readonly CycleRgb OverdueRed = new CycleRgb(0.94f, 0.13f, 0.13f);
+		internal static readonly CycleRgb OverdueFlashBright = new CycleRgb(1.00f, 0.36f, 0.28f);
+		internal static readonly CycleRgb UrgentDeepOrange = new CycleRgb(0.95f, 0.42f, 0.11f);
+		internal static readonly CycleRgb WarningAmber = new CycleRgb(1.00f, 0.82f, 0.24f);
+		internal static readonly CycleRgb SafeTeal = new CycleRgb(0.18f, 0.86f, 0.68f);
+		internal static readonly CycleRgb NeutralColor = new CycleRgb(0.70f, 0.76f, 0.82f);
+
+		/// <summary>
+		/// ONI GameClock.GetCycle() is 0-based; the entire countdown pipeline uses
+		/// displayCycle = rawCycle + 1 (1-based positive integer).
+		/// </summary>
+		internal static int DisplayCycleFromRaw(int rawCycle)
+		{
+			if (rawCycle < 0)
+				rawCycle = 0;
+			return rawCycle + 1;
+		}
+
+		internal static int SnoozeTarget(int currentTargetCycle, int currentDisplayCycle)
+		{
+			int basis = Math.Max(currentTargetCycle, currentDisplayCycle);
+			return basis + SnoozeStep;
+		}
+
+		internal static float Clamp01(float value)
+		{
+			if (float.IsNaN(value))
+				return 0f;
+			if (value < 0f)
+				return 0f;
+			if (value > 1f)
+				return 1f;
+			return value;
+		}
+
+		internal static CycleColorZone ZoneForRatio(float ratio)
+		{
+			float clamped = Clamp01(ratio);
+			if (clamped <= UrgentUpperRatio)
+				return CycleColorZone.Urgent;
+			if (clamped <= WarningUpperRatio)
+				return CycleColorZone.Warning;
+			return CycleColorZone.Safe;
+		}
+
+		/// <summary>
+		/// Smooth piecewise-linear color: red (ratio 0) -> deep orange (0.20) ->
+		/// amber yellow (0.50) -> teal (1.0). Overdue tasks use the red endpoint.
+		/// </summary>
+		internal static CycleRgb ColorForRatio(float ratio, bool overdue, bool hasPending = true)
+		{
+			if (!hasPending)
+				return NeutralColor;
+			if (overdue)
+				return OverdueRed;
+			float clamped = Clamp01(ratio);
+			if (clamped <= UrgentUpperRatio)
+			{
+				float t = UrgentUpperRatio <= 0f ? 1f : clamped / UrgentUpperRatio;
+				return CycleRgb.Lerp(OverdueRed, UrgentDeepOrange, t);
+			}
+			if (clamped <= WarningUpperRatio)
+			{
+				float span = WarningUpperRatio - UrgentUpperRatio;
+				float t = span <= 0f ? 1f : (clamped - UrgentUpperRatio) / span;
+				return CycleRgb.Lerp(UrgentDeepOrange, WarningAmber, t);
+			}
+			float safeT = (clamped - WarningUpperRatio) / (1f - WarningUpperRatio);
+			return CycleRgb.Lerp(WarningAmber, SafeTeal, safeT);
+		}
+
+		/// <summary>
+		/// Smooth 0..1 pulse driven by unscaled game time so overdue flashing keeps
+		/// running while the simulation is paused (timeScale == 0).
+		/// </summary>
+		internal static double OverduePulse01(double unscaledTime, double periodSeconds = OverduePulsePeriodSeconds)
+		{
+			if (periodSeconds <= 0.0)
+				periodSeconds = OverduePulsePeriodSeconds;
+			if (double.IsNaN(unscaledTime) || double.IsInfinity(unscaledTime))
+				return 0.0;
+			double phase = unscaledTime % periodSeconds;
+			if (phase < 0.0)
+				phase += periodSeconds;
+			return 0.5 * (1.0 - Math.Cos(2.0 * Math.PI * phase / periodSeconds));
+		}
+
+		internal static CycleRgb OverduePulseColor(double unscaledTime, double periodSeconds = OverduePulsePeriodSeconds)
+		{
+			float pulse = (float)OverduePulse01(unscaledTime, periodSeconds);
+			return CycleRgb.Lerp(OverdueRed, OverdueFlashBright, pulse);
+		}
+
+		internal static List<CycleTaskItem> SortTasks(IEnumerable<CycleTaskItem> tasks)
+		{
+			var sorted = new List<CycleTaskItem>();
+			if (tasks != null)
+			{
+				foreach (CycleTaskItem task in tasks)
+				{
+					if (task != null)
+						sorted.Add(task);
+				}
+			}
+			sorted.Sort(CompareTasks);
+			return sorted;
+		}
+
+		private static int CompareTasks(CycleTaskItem left, CycleTaskItem right)
+		{
+			int byTarget = left.TargetCycle.CompareTo(right.TargetCycle);
+			if (byTarget != 0)
+				return byTarget;
+			int byOrder = left.CreatedOrder.CompareTo(right.CreatedOrder);
+			if (byOrder != 0)
+				return byOrder;
+			return string.CompareOrdinal(left.Id ?? string.Empty, right.Id ?? string.Empty);
+		}
+
+		/// <summary>
+		/// Sorts by targetCycle then createdOrder, computes spans for every task and
+		/// produces the HUD board. Normal tasks derive spanStart from the greatest
+		/// strictly smaller targetCycle in the list (0 when none); snoozed tasks keep
+		/// their recorded fixed spanStart/span. Equal targets share the same predecessor
+		/// so spans never divide by zero.
+		/// </summary>
+		internal static CycleTaskBoard BuildBoard(IList<CycleTaskItem> tasks, int displayCycle)
+		{
+			var board = new CycleTaskBoard();
+			List<CycleTaskItem> sorted = SortTasks(tasks);
+			int lastLowerTarget = 0;
+			bool hasLowerTarget = false;
+			int index = 0;
+			var displays = new List<CycleTaskDisplay>(sorted.Count);
+			while (index < sorted.Count)
+			{
+				int target = sorted[index].TargetCycle;
+				int groupEnd = index + 1;
+				while (groupEnd < sorted.Count && sorted[groupEnd].TargetCycle == target)
+					groupEnd++;
+
+				for (int i = index; i < groupEnd; i++)
+				{
+					CycleTaskItem task = sorted[i];
+					int spanStart;
+					int span;
+					if (task.IsSnoozed)
+					{
+						span = task.Span > 0 ? task.Span : SnoozeStep;
+						if (span < 1)
+							span = 1;
+						spanStart = task.SpanStartCycle > 0 ? task.SpanStartCycle : Math.Max(0, target - span);
+					}
+					else
+					{
+						spanStart = hasLowerTarget ? lastLowerTarget : 0;
+						span = Math.Max(1, target - spanStart);
+					}
+
+					int remaining = target - displayCycle;
+					float ratio = Clamp01((float)remaining / span);
+					bool overdue = remaining <= 0;
+					bool pending = task.Status == CycleTaskStatus.Pending;
+					var display = new CycleTaskDisplay
+					{
+						Task = task,
+						TargetCycle = target,
+						SpanStartCycle = spanStart,
+						Span = span,
+						Remaining = remaining,
+						Ratio = ratio,
+						Zone = overdue ? CycleColorZone.Overdue : ZoneForRatio(ratio),
+						Color = ColorForRatio(ratio, overdue, true),
+						IsOverdue = overdue,
+						IsPending = pending
+					};
+					displays.Add(display);
+					if (pending)
+					{
+						board.HasPending = true;
+						board.PendingCount++;
+						if (overdue)
+						{
+							board.HasOverduePending = true;
+							board.OverdueCount++;
+						}
+					}
+				}
+
+				lastLowerTarget = target;
+				hasLowerTarget = true;
+				index = groupEnd;
+			}
+
+			for (int i = 0; i < displays.Count; i++)
+			{
+				CycleTaskDisplay display = displays[i];
+				if (board.NearestPending == null && display.IsPending)
+				{
+					board.NearestPending = display;
+					display.IsNearestPending = true;
+				}
+				board.Tasks.Add(display);
+			}
+			board.HeaderColor = board.NearestPending != null ? board.NearestPending.Color : NeutralColor;
+			return board;
+		}
+
+		internal static string BuildCapsuleText(CycleTaskConfig config, CycleTaskBoard board)
+		{
+			if (board == null || board.NearestPending == null)
+				return "无待办";
+			CycleTaskDisplay nearest = board.NearestPending;
+			if (nearest.IsOverdue)
+				return "已到期 · " + nearest.Task.Title;
+			string label = "未分类";
+			CycleCategory category = config != null ? config.FindCategory(nearest.Task.CategoryId) : null;
+			if (category != null)
+				label = category.ShortLabel;
+			return "[" + label + "] 剩 " + nearest.Remaining + " 周期 · " + nearest.Task.Title;
+		}
+	}
+
+	/// <summary>
+	/// Pure hover state machine for the capsule + bridge + dropdown hover region.
+	/// Callers must feed Time.unscaledDeltaTime and treat the capsule, bridge and
+	/// dropdown union as <c>insideAnyRegion</c>. Leaving starts a 1.0s countdown;
+	/// returning inside at any time cancels it immediately.
+	/// </summary>
+	internal sealed class HoverCloseStateMachine
+	{
+		private float closeDelaySeconds;
+
+		internal bool IsOpen { get; private set; }
+		internal bool IsClosePending => IsOpen && ElapsedAway > 0f && ElapsedAway < closeDelaySeconds;
+		internal float ElapsedAway { get; private set; }
+		internal float RemainingDelay => IsOpen ? Math.Max(0f, closeDelaySeconds - ElapsedAway) : 0f;
+		internal float CloseDelaySeconds => closeDelaySeconds;
+
+		internal HoverCloseStateMachine(float closeDelaySeconds = CycleTaskCalculator.HoverCloseDelaySeconds)
+		{
+			this.closeDelaySeconds = closeDelaySeconds > 0f ? closeDelaySeconds : CycleTaskCalculator.HoverCloseDelaySeconds;
+		}
+
+		/// <summary>Pointer entered the unified hover region. Returns true when opening.</summary>
+		internal bool Enter()
+		{
+			ElapsedAway = 0f;
+			if (IsOpen)
+				return false;
+			IsOpen = true;
+			return true;
+		}
+
+		/// <summary>Pointer stayed inside; always cancels a pending close countdown.</summary>
+		internal void Stay()
+		{
+			if (IsOpen)
+				ElapsedAway = 0f;
+		}
+
+		/// <summary>
+		/// Advance one frame. Returns true only when the state transitioned to closed
+		/// this frame. When inside any region the dropdown opens/stays open and the
+		/// close timer resets to zero.
+		/// </summary>
+		internal bool Tick(bool insideAnyRegion, float unscaledDeltaSeconds)
+		{
+			if (insideAnyRegion)
+			{
+				Stay();
+				return false;
+			}
+			if (!IsOpen)
+			{
+				ElapsedAway = 0f;
+				return false;
+			}
+			float delta = unscaledDeltaSeconds > 0f && !float.IsNaN(unscaledDeltaSeconds) ? unscaledDeltaSeconds : 0f;
+			ElapsedAway += delta;
+			if (ElapsedAway + 0.00001f >= closeDelaySeconds)
+			{
+				IsOpen = false;
+				ElapsedAway = 0f;
+				return true;
+			}
+			return false;
+		}
+
+		internal void ForceClose()
+		{
+			IsOpen = false;
+			ElapsedAway = 0f;
+		}
+	}
+}

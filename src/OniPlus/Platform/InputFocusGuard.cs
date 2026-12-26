@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Reflection;
+using OniPlus.CycleCountdown;
 using OniPlus.UI;
 using TMPro;
 
@@ -19,6 +20,8 @@ namespace OniPlus.Platform
 		{
 			try
 			{
+				if (CycleCountdownSettingsScreen.IsInputFocused())
+					return true;
 				if (OniPlusMainScreen.IsSearchInputFocused())
 					return true;
 				UnityEngine.EventSystems.EventSystem eventSystem = UnityEngine.EventSystems.EventSystem.current;

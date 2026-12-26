@@ -1,0 +1,467 @@
+using System;
+using System.Collections.Generic;
+using OniPlus.CycleCountdown;
+using Xunit;
+
+namespace OniPlus.Tests
+{
+	public sealed class CycleCountdownCalculatorTests
+	{
+		private static CycleTaskItem Task(int target, int order = 1, string id = null, string category = CycleTaskDefaults.SurvivalCategoryId, string title = "任务")
+		{
+			return new CycleTaskItem
+			{
+				Id = id ?? ("t-" + target + "-" + order),
+				TargetCycle = target,
+				CategoryId = category,
+				Title = title,
+				CreatedOrder = order
+			};
+		}
+
+		[Theory]
+		[InlineData(0, 1)]
+		[InlineData(9, 10)]
+		[InlineData(99, 100)]
+		public void DisplayCycleFromRaw_IsOneBased(int rawCycle, int expectedDisplayCycle)
+		{
+			Assert.Equal(expectedDisplayCycle, CycleTaskCalculator.DisplayCycleFromRaw(rawCycle));
+		}
+
+		[Fact]
+		public void DisplayCycleFromRaw_NegativeRawClampsToOne()
+		{
+			Assert.Equal(1, CycleTaskCalculator.DisplayCycleFromRaw(-5));
+		}
+
+		[Fact]
+		public void StandardTemplate_HasExactNodesAndCategories()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			Assert.Equal(3, config.Templates.Count);
+			CycleTemplate standard = config.FindTemplate(CycleTaskDefaults.StandardTemplateId);
+			Assert.NotNull(standard);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, config.ActiveTemplateId);
+			Assert.Equal(new[] { 10, 30, 50, 80, 100 }, standard.Tasks.ConvertAll(t => t.TargetCycle).ToArray());
+			Assert.Equal(new[] { "survival", "energy", "thermal", "energy", "exploration" }, standard.Tasks.ConvertAll(t => t.CategoryId).ToArray());
+			Assert.Equal(5, config.ActiveTasks.Count);
+			Assert.Contains(config.Categories, c => c.Label == "生存基建" && c.BuiltIn);
+			Assert.Contains(config.Categories, c => c.Label == "能源工业" && c.BuiltIn);
+			Assert.Contains(config.Categories, c => c.Label == "隔热控温" && c.BuiltIn);
+			Assert.Contains(config.Categories, c => c.Label == "探索火箭" && c.BuiltIn);
+			Assert.Contains(config.Categories, c => c.Label == "自定义" && c.BuiltIn);
+		}
+
+		[Fact]
+		public void CompactAndBlankTemplates_MatchSpec()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			CycleTemplate compact = config.FindTemplate(CycleTaskDefaults.CompactTemplateId);
+			CycleTemplate blank = config.FindTemplate(CycleTaskDefaults.BlankTemplateId);
+			Assert.NotNull(compact);
+			Assert.NotNull(blank);
+			Assert.Equal(new[] { 15, 35, 60, 90 }, compact.Tasks.ConvertAll(t => t.TargetCycle).ToArray());
+			Assert.All(compact.Tasks, t => Assert.False(string.IsNullOrWhiteSpace(t.Title)));
+			Assert.All(compact.Tasks, t => Assert.NotEqual(string.Empty, t.CategoryId));
+			Assert.Empty(blank.Tasks);
+		}
+
+		[Fact]
+		public void StandardSpans_UseGreatestStrictlySmallerPredecessor()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 1);
+			Assert.Equal(new[] { 10, 30, 50, 80, 100 }, board.Tasks.ConvertAll(t => t.TargetCycle).ToArray());
+			Assert.Equal(new[] { 10, 20, 20, 30, 20 }, board.Tasks.ConvertAll(t => t.Span).ToArray());
+			Assert.Equal(new[] { 0, 10, 30, 50, 80 }, board.Tasks.ConvertAll(t => t.SpanStartCycle).ToArray());
+		}
+
+		[Fact]
+		public void SameCycleTasks_NeverDivideByZero_AndKeepStableCreatedOrder()
+		{
+			var tasks = new List<CycleTaskItem>
+			{
+				Task(30, 3, "b"),
+				Task(30, 2, "a"),
+				Task(10, 1, "p")
+			};
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(tasks, 30);
+			Assert.Equal(new[] { "p", "a", "b" }, board.Tasks.ConvertAll(t => t.Task.Id).ToArray());
+			for (int i = 1; i < board.Tasks.Count; i++)
+			{
+				Assert.Equal(10, board.Tasks[i].SpanStartCycle);
+				Assert.Equal(20, board.Tasks[i].Span);
+				Assert.False(float.IsNaN(board.Tasks[i].Ratio));
+				Assert.False(float.IsInfinity(board.Tasks[i].Ratio));
+			}
+			Assert.Equal(0, board.Tasks[1].Ratio);
+			Assert.Equal(0, board.Tasks[2].Ratio);
+			Assert.True(board.Tasks[0].IsNearestPending);
+			Assert.False(board.Tasks[1].IsNearestPending);
+			Assert.False(board.Tasks[2].IsNearestPending);
+		}
+
+		[Fact]
+		public void FirstTaskSpan_FallsBackToZero_AndMinimumSpanIsOne()
+		{
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(new[] { Task(1, 1, "only") }, 1);
+			Assert.Equal(0, board.Tasks[0].SpanStartCycle);
+			Assert.Equal(1, board.Tasks[0].Span);
+			Assert.Equal(0f, board.Tasks[0].Ratio);
+		}
+
+		[Fact]
+		public void TenAndThirtyCycles_UseDifferentProportionalSpansAtSameCycle()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			Assert.Equal(10, config.ActiveTasks[0].TargetCycle);
+			Assert.Equal(30, config.ActiveTasks[1].TargetCycle);
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 6);
+			CycleTaskDisplay ten = board.Tasks[0];
+			CycleTaskDisplay thirty = board.Tasks[1];
+			Assert.Equal(10, ten.Span);
+			Assert.Equal(20, thirty.Span);
+			Assert.Equal(0.4f, ten.Ratio, 3);
+			Assert.Equal(1.0f, thirty.Ratio, 3);
+			Assert.Equal(CycleColorZone.Warning, ten.Zone);
+			Assert.Equal(CycleColorZone.Safe, thirty.Zone);
+			Assert.NotEqual(ten.Color, thirty.Color);
+		}
+
+		[Fact]
+		public void Timing_AwaitingCountdown_UsesTargetMinusDisplayCycle()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 4);
+			Assert.Equal(6, board.NearestPending.Remaining);
+			Assert.Equal(0.6f, board.NearestPending.Ratio, 3);
+			Assert.Equal("[生存基建] 剩 6 周期 · 基础厕所水泵与食物稳定", CycleTaskCalculator.BuildCapsuleText(config, board));
+		}
+
+		[Fact]
+		public void RatioBoundaries_MapToExactZonesAndAnchorColors()
+		{
+			Assert.Equal(CycleColorZone.Urgent, CycleTaskCalculator.ZoneForRatio(0f));
+			Assert.Equal(CycleColorZone.Urgent, CycleTaskCalculator.ZoneForRatio(0.2f));
+			Assert.Equal(CycleColorZone.Warning, CycleTaskCalculator.ZoneForRatio(0.2001f));
+			Assert.Equal(CycleColorZone.Warning, CycleTaskCalculator.ZoneForRatio(0.5f));
+			Assert.Equal(CycleColorZone.Safe, CycleTaskCalculator.ZoneForRatio(0.5001f));
+			Assert.Equal(CycleColorZone.Safe, CycleTaskCalculator.ZoneForRatio(1f));
+			Assert.Equal(CycleColorZone.Urgent, CycleTaskCalculator.ZoneForRatio(-2f));
+			Assert.Equal(CycleColorZone.Safe, CycleTaskCalculator.ZoneForRatio(5f));
+			Assert.True(CycleTaskCalculator.ColorForRatio(0f, false).Equals(CycleTaskCalculator.OverdueRed));
+			Assert.True(CycleTaskCalculator.ColorForRatio(0.2f, false).Equals(CycleTaskCalculator.UrgentDeepOrange));
+			Assert.True(CycleTaskCalculator.ColorForRatio(0.5f, false).Equals(CycleTaskCalculator.WarningAmber));
+			Assert.True(CycleTaskCalculator.ColorForRatio(1f, false).Equals(CycleTaskCalculator.SafeTeal));
+		}
+
+		[Fact]
+		public void ColorInterpolation_IsContinuousAcrossZoneBoundaries()
+		{
+			float eps = 0.0002f;
+			AssertClose(CycleTaskCalculator.ColorForRatio(0.1f, false),
+				CycleRgb.Lerp(CycleTaskCalculator.OverdueRed, CycleTaskCalculator.UrgentDeepOrange, 0.5f));
+			AssertClose(CycleTaskCalculator.ColorForRatio(0.35f, false),
+				CycleRgb.Lerp(CycleTaskCalculator.UrgentDeepOrange, CycleTaskCalculator.WarningAmber, 0.5f));
+			AssertClose(CycleTaskCalculator.ColorForRatio(0.75f, false),
+				CycleRgb.Lerp(CycleTaskCalculator.WarningAmber, CycleTaskCalculator.SafeTeal, 0.5f));
+			AssertClose(CycleTaskCalculator.ColorForRatio(0.2f - eps, false), CycleTaskCalculator.ColorForRatio(0.2f + eps, false), 0.01f);
+			AssertClose(CycleTaskCalculator.ColorForRatio(0.5f - eps, false), CycleTaskCalculator.ColorForRatio(0.5f + eps, false), 0.01f);
+			AssertClose(CycleTaskCalculator.ColorForRatio(1f - eps, false), CycleTaskCalculator.ColorForRatio(1f, false), 0.01f);
+		}
+
+		[Fact]
+		public void ColorProgression_IsMonotonicTowardSafeTeal()
+		{
+			float[] ratios = { 0.01f, 0.1f, 0.2f, 0.35f, 0.5f, 0.65f, 0.8f, 0.95f, 1f };
+			CycleRgb teal = CycleTaskCalculator.SafeTeal;
+			float previous = float.MaxValue;
+			foreach (float ratio in ratios)
+			{
+				CycleRgb color = CycleTaskCalculator.ColorForRatio(ratio, false);
+				float dr = color.R - teal.R;
+				float dg = color.G - teal.G;
+				float db = color.B - teal.B;
+				float distance = (float)Math.Sqrt(dr * dr + dg * dg + db * db);
+				Assert.True(distance < previous, "distance to teal should shrink at ratio " + ratio);
+				previous = distance;
+			}
+			Assert.True(CycleTaskCalculator.ColorForRatio(0.1f, false).Equals(CycleTaskCalculator.ColorForRatio(0.1f, false)));
+			Assert.False(CycleTaskCalculator.ColorForRatio(0.1f, false).Equals(CycleTaskCalculator.ColorForRatio(0.4f, false)));
+		}
+
+		[Fact]
+		public void Overdue_IsDetectedAtZeroRemaining_AndUsesRedFlash()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 10);
+			CycleTaskDisplay nearest = board.NearestPending;
+			Assert.True(board.HasOverduePending);
+			Assert.Equal(1, board.OverdueCount);
+			Assert.True(nearest.IsOverdue);
+			Assert.Equal(0, nearest.Remaining);
+			Assert.Equal(0f, nearest.Ratio);
+			Assert.Equal(CycleColorZone.Overdue, nearest.Zone);
+			Assert.True(nearest.Color.Equals(CycleTaskCalculator.OverdueRed));
+			Assert.Equal("已到期 · 基础厕所水泵与食物稳定", CycleTaskCalculator.BuildCapsuleText(config, board));
+
+			CycleTaskBoard later = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 12);
+			Assert.Equal(-2, later.NearestPending.Remaining);
+			Assert.True(later.NearestPending.IsOverdue);
+			Assert.Equal(0f, later.NearestPending.Ratio);
+			Assert.True(later.NearestPending.Color.Equals(CycleTaskCalculator.OverdueRed));
+		}
+
+		[Fact]
+		public void NoPendingTasks_UseSoftNeutralColorAndEmptyLabel()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			foreach (CycleTaskItem task in config.ActiveTasks)
+				task.Status = CycleTaskStatus.Completed;
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 1);
+			Assert.False(board.HasPending);
+			Assert.Null(board.NearestPending);
+			Assert.Equal(0, board.PendingCount);
+			Assert.True(board.HeaderColor.Equals(CycleTaskCalculator.NeutralColor));
+			Assert.True(CycleTaskCalculator.ColorForRatio(0.9f, false, false).Equals(CycleTaskCalculator.NeutralColor));
+			Assert.Equal("无待办", CycleTaskCalculator.BuildCapsuleText(config, board));
+		}
+
+		[Fact]
+		public void EarlyComplete_MovesNearestPendingForward_AndColorSwitches()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			CycleTaskBoard before = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 4);
+			CycleRgb firstColor = before.NearestPending.Color;
+			Assert.Equal("std-10", before.NearestPending.Task.Id);
+
+			config.ActiveTasks[0].Status = CycleTaskStatus.Completed;
+			CycleTaskBoard afterComplete = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 4);
+			Assert.Equal("std-30", afterComplete.NearestPending.Task.Id);
+			Assert.Equal(4, afterComplete.PendingCount);
+			Assert.Equal(CycleColorZone.Safe, afterComplete.NearestPending.Zone);
+			Assert.Equal(CycleTaskCalculator.SafeTeal, afterComplete.HeaderColor);
+			Assert.False(afterComplete.HeaderColor.Equals(firstColor));
+			Assert.True(afterComplete.NearestPending.IsNearestPending);
+			Assert.Equal(CycleTaskStatus.Completed, CycleStatusStillSame(afterComplete, "std-10"));
+
+			config.ActiveTasks[1].Status = CycleTaskStatus.Skipped;
+			CycleTaskBoard afterSkip = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 4);
+			Assert.Equal("std-50", afterSkip.NearestPending.Task.Id);
+			Assert.Equal(3, afterSkip.PendingCount);
+			Assert.Equal(CycleTaskStatus.Skipped, CycleStatusStillSame(afterSkip, "std-30"));
+
+			config.ActiveTasks[0].Status = CycleTaskStatus.Pending;
+			CycleTaskBoard afterRestore = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 4);
+			Assert.Equal("std-10", afterRestore.NearestPending.Task.Id);
+			Assert.Equal(4, afterRestore.PendingCount);
+			Assert.True(afterRestore.HeaderColor.Equals(firstColor));
+		}
+
+		private static CycleTaskStatus CycleStatusStillSame(CycleTaskBoard board, string id)
+		{
+			foreach (CycleTaskDisplay display in board.Tasks)
+			{
+				if (display.Task.Id == id)
+					return display.Task.Status;
+			}
+			throw new InvalidOperationException("missing " + id);
+		}
+
+		[Theory]
+		[InlineData(10, 12, 17)] // overdue: max(target, current) + 5
+		[InlineData(10, 10, 15)] // exactly due: max(10, 10) + 5
+		[InlineData(10, 30, 35)] // deeply overdue
+		[InlineData(20, 12, 25)] // not due yet: target + 5
+		public void SnoozeTarget_FollowsMaxRule(int target, int current, int expected)
+		{
+			Assert.Equal(expected, CycleTaskCalculator.SnoozeTarget(target, current));
+		}
+
+		[Fact]
+		public void SnoozeFromOverdue_ResetsFixedFiveCycleSpan_AndLeavesRedFlash()
+		{
+			var tasks = new List<CycleTaskItem> { Task(10, 1, "t10"), Task(30, 2, "t30") };
+			CycleTaskBoard before = CycleTaskCalculator.BuildBoard(tasks, 12);
+			Assert.True(before.NearestPending.IsOverdue);
+
+			int newTarget = CycleTaskCalculator.SnoozeTarget(tasks[0].TargetCycle, 12);
+			tasks[0].TargetCycle = newTarget;
+			tasks[0].SpanStartCycle = newTarget - 5;
+			tasks[0].Span = 5;
+			tasks[0].SnoozeCount++;
+
+			CycleTaskBoard after = CycleTaskCalculator.BuildBoard(tasks, 12);
+			Assert.Equal(17, after.NearestPending.TargetCycle);
+			Assert.Equal(12, after.NearestPending.SpanStartCycle);
+			Assert.Equal(5, after.NearestPending.Span);
+			Assert.Equal(5, after.NearestPending.Remaining);
+			Assert.Equal(1f, after.NearestPending.Ratio, 3);
+			Assert.True(after.NearestPending.Ratio > 0f);
+			Assert.False(after.NearestPending.IsOverdue);
+			Assert.False(after.HasOverduePending);
+			Assert.Equal(new[] { "t10", "t30" }, after.Tasks.ConvertAll(t => t.Task.Id).ToArray());
+			Assert.Equal(1, tasks[0].SnoozeCount);
+			// The fixed span must not be recalculated from neighbours after sorting.
+			Assert.Equal(13, after.Tasks[1].Span);
+		}
+
+		[Fact]
+		public void SnoozeBeforeDue_KeepsFixedFiveCycleSpan_WhenReordered()
+		{
+			var tasks = new List<CycleTaskItem> { Task(20, 1, "t20"), Task(30, 2, "t30") };
+			const int current = 12;
+			int newTarget = CycleTaskCalculator.SnoozeTarget(tasks[0].TargetCycle, current);
+			tasks[0].TargetCycle = newTarget;
+			tasks[0].SpanStartCycle = newTarget - 5;
+			tasks[0].Span = 5;
+			tasks[0].SnoozeCount++;
+
+			// Add a closer predecessor so the normal span formula would differ if applied.
+			tasks.Add(Task(23, 3, "t23"));
+			CycleTaskBoard board = CycleTaskCalculator.BuildBoard(tasks, 22);
+			CycleTaskDisplay snoozed = board.Tasks.Find(d => d.Task.Id == "t20");
+			Assert.Equal(new[] { "t23", "t20", "t30" }, board.Tasks.ConvertAll(t => t.Task.Id).ToArray());
+			Assert.Equal(25, snoozed.TargetCycle);
+			Assert.Equal(20, snoozed.SpanStartCycle);
+			Assert.Equal(5, snoozed.Span);
+			Assert.Equal(3, snoozed.Remaining);
+			Assert.Equal(0.6f, snoozed.Ratio, 3);
+			Assert.Equal(CycleColorZone.Safe, snoozed.Zone);
+			Assert.Equal(1, tasks[0].SnoozeCount);
+			Assert.Equal(23, board.Tasks[0].Span);
+			Assert.Equal(5, board.Tasks[2].Span);
+		}
+
+		[Fact]
+		public void SnoozedTask_TurnsUrgentThenOverdueAtItsNewTarget()
+		{
+			var tasks = new List<CycleTaskItem>();
+			CycleTaskItem task = Task(10, 1, "t10");
+			task.TargetCycle = 17;
+			task.SpanStartCycle = 12;
+			task.Span = 5;
+			task.SnoozeCount = 1;
+			tasks.Add(task);
+
+			Assert.Equal(CycleColorZone.Safe, CycleTaskCalculator.BuildBoard(tasks, 14).NearestPending.Zone);
+			CycleTaskDisplay urgent = CycleTaskCalculator.BuildBoard(tasks, 16).NearestPending;
+			Assert.Equal(0.2f, urgent.Ratio, 3);
+			Assert.Equal(CycleColorZone.Urgent, urgent.Zone);
+			CycleTaskDisplay overdue = CycleTaskCalculator.BuildBoard(tasks, 17).NearestPending;
+			Assert.True(overdue.IsOverdue);
+			Assert.Equal(CycleColorZone.Overdue, overdue.Zone);
+		}
+
+		[Fact]
+		public void OverduePulse_IsSmooth_AndDrivenOnlyByUnscaledTime()
+		{
+			double period = CycleTaskCalculator.OverduePulsePeriodSeconds;
+			Assert.Equal(0.0, CycleTaskCalculator.OverduePulse01(0.0), 5);
+			Assert.Equal(1.0, CycleTaskCalculator.OverduePulse01(period * 0.5), 5);
+			Assert.Equal(0.0, CycleTaskCalculator.OverduePulse01(period), 5);
+			Assert.Equal(1.0, CycleTaskCalculator.OverduePulse01(period * 2.5), 5);
+			double quarter = CycleTaskCalculator.OverduePulse01(period * 0.25);
+			double threeQuarter = CycleTaskCalculator.OverduePulse01(period * 0.75);
+			Assert.InRange(quarter, 0.4, 0.6);
+			Assert.Equal(quarter, threeQuarter, 5);
+			Assert.Equal(0.0, CycleTaskCalculator.OverduePulse01(double.NaN), 5);
+
+			CycleRgb start = CycleTaskCalculator.OverduePulseColor(0.0);
+			CycleRgb peak = CycleTaskCalculator.OverduePulseColor(period * 0.5);
+			Assert.True(start.Equals(CycleTaskCalculator.OverdueRed));
+			Assert.True(peak.Equals(CycleTaskCalculator.OverdueFlashBright));
+			Assert.False(start.Equals(peak));
+		}
+
+		[Fact]
+		public void HoverStateMachine_StaysOpenWhileInsideBridge_AndClosesAfterOneSecondAway()
+		{
+			var machine = new HoverCloseStateMachine();
+			Assert.True(machine.Enter());
+			Assert.False(machine.Enter());
+			Assert.True(machine.IsOpen);
+
+			// Capsule -> bridge -> dropdown is the caller's union (insideAnyRegion = true).
+			Assert.False(machine.Tick(true, 0.5f));
+			Assert.True(machine.IsOpen);
+			Assert.Equal(0f, machine.ElapsedAway);
+
+			Assert.False(machine.Tick(false, 0.4f));
+			Assert.True(machine.IsClosePending);
+			Assert.Equal(0.4f, machine.ElapsedAway, 4);
+			Assert.Equal(0.6f, machine.RemainingDelay, 4);
+
+			// Returning to the bridge within the 1s window cancels the close timer.
+			Assert.False(machine.Tick(true, 0.1f));
+			Assert.True(machine.IsOpen);
+			Assert.False(machine.IsClosePending);
+			Assert.Equal(0f, machine.ElapsedAway);
+
+			Assert.False(machine.Tick(false, 0.6f));
+			Assert.True(machine.IsOpen);
+			Assert.False(machine.Tick(false, 0.39f));
+			Assert.True(machine.IsOpen);
+			Assert.True(machine.Tick(false, 0.01f));
+			Assert.False(machine.IsOpen);
+			// Further frames after close do not re-trigger the close transition.
+			Assert.False(machine.Tick(false, 5f));
+			Assert.Equal(0f, machine.ElapsedAway);
+		}
+
+		[Fact]
+		public void HoverStateMachine_AccumulatesCallerUnscaledDeltaEvenWhenPaused()
+		{
+			var machine = new HoverCloseStateMachine();
+			machine.Enter();
+			// Caller supplies Time.unscaledDeltaTime, which keeps flowing at timeScale 0.
+			float[] unscaledDeltas = { 0.25f, 0.25f, 0.25f, 0.25f };
+			bool closed = false;
+			foreach (float delta in unscaledDeltas)
+				closed |= machine.Tick(false, delta);
+			Assert.True(closed);
+			Assert.False(machine.IsOpen);
+
+			machine.Enter();
+			Assert.False(machine.Tick(false, 0.9f));
+			Assert.True(machine.Tick(false, 0.1f));
+			Assert.False(machine.IsOpen);
+
+			machine.Enter();
+			machine.ForceClose();
+			Assert.False(machine.IsOpen);
+			Assert.False(machine.IsClosePending);
+			Assert.Equal(0f, machine.ElapsedAway);
+		}
+
+		[Fact]
+		public void HoverStateMachine_IgnoresNonPositiveOrInvalidDeltas()
+		{
+			var machine = new HoverCloseStateMachine();
+			machine.Enter();
+			Assert.False(machine.Tick(false, 0f));
+			Assert.False(machine.Tick(false, -1f));
+			Assert.False(machine.Tick(false, float.NaN));
+			Assert.Equal(0f, machine.ElapsedAway);
+			Assert.True(machine.IsOpen);
+		}
+
+		[Fact]
+		public void ColorHex_RoundTrips()
+		{
+			CycleRgb parsed;
+			Assert.True(CycleRgb.TryParseHex("#2EC4B6", out parsed));
+			Assert.Equal("#2EC4B6", parsed.ToHex());
+			Assert.False(CycleRgb.TryParseHex("2EC4B6", out parsed));
+			Assert.False(CycleRgb.TryParseHex("#ZZZZZZ", out parsed));
+			Assert.False(CycleRgb.TryParseHex(null, out parsed));
+		}
+
+		private static void AssertClose(CycleRgb expected, CycleRgb actual, float tolerance = 0.0001f)
+		{
+			Assert.InRange(Math.Abs(expected.R - actual.R), 0f, tolerance);
+			Assert.InRange(Math.Abs(expected.G - actual.G), 0f, tolerance);
+			Assert.InRange(Math.Abs(expected.B - actual.B), 0f, tolerance);
+		}
+	}
+}

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using OniPlus.Blueprints;
 using OniPlus.Content;
+using OniPlus.CycleCountdown;
 using OniPlus.Platform;
 using PeterHan.PLib.Actions;
 using PeterHan.PLib.UI;
@@ -132,6 +133,20 @@ namespace OniPlus.UI
 
 		internal static bool IsPanelOpen => Instance != null && Instance.IsActive();
 
+		internal static void CloseIfOpen()
+		{
+			try
+			{
+				OniPlusMainScreen instance = Instance;
+				if (instance != null)
+					instance.CloseScreen();
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] 关闭主面板（供周期设定切换）异常: " + ex.Message);
+			}
+		}
+
 		internal static bool IsSearchInputFocused()
 		{
 			try
@@ -187,6 +202,7 @@ namespace OniPlus.UI
 					Debug.LogError("[OniPlus] " + lastResult);
 					return;
 				}
+				CycleCountdownHud.PrepareForMainScreen();
 				if (Instance != null)
 				{
 					Instance.ReloadAllData();
@@ -414,6 +430,10 @@ namespace OniPlus.UI
 			RectTransform badge = UiComponents.CreateBadge(header, "ExpandedBadge", BuildExpandedBadge(modStatus), expandedOk);
 			UiComponents.Layout(badge.gameObject, minWidth: 142f, preferredWidth: 154f, flexibleWidth: 0f, minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
 
+			Button cycleButton = UiComponents.CreateButton(header, "CycleCountdownButton", "周期任务", "打开周期倒计时设定",
+				CycleCountdownHud.OpenSettingsFromMainScreen, false, false, TextAlignmentOptions.Midline, 14);
+			UiComponents.Layout(cycleButton.gameObject, minWidth: 76f, preferredWidth: 88f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
+
 			Button close = UiComponents.CreateButton(header, "ClosePanel", "×", "关闭面板（ESC）", CloseScreen, false, false, TextAlignmentOptions.Midline, 20);
 			UiComponents.Layout(close.gameObject, minWidth: 42f, preferredWidth: 44f, flexibleWidth: 0f, minHeight: 34f, preferredHeight: 34f, flexibleHeight: 0f);
 			return header;
@@ -564,13 +584,17 @@ namespace OniPlus.UI
 		private void CloseScreen()
 		{
 			if (deactivated)
+			{
+				CycleCountdownHud.NotifyMainScreenClosed();
 				return;
+			}
 			try
 			{
 				ConsumeMouseScroll = false;
 				if (IsActive())
 				{
 					Deactivate();
+					CycleCountdownHud.NotifyMainScreenClosed();
 					Debug.Log("[OniPlus] 主面板已关闭：ConsumeMouseScroll=false，相机控制已恢复，ImageCache 已清空，KScreen 已从栈弹出。");
 				}
 				else
@@ -584,6 +608,7 @@ namespace OniPlus.UI
 						Instance = null;
 					OniPlusHudButton.RefreshActiveState();
 					Destroy(gameObject);
+					CycleCountdownHud.NotifyMainScreenClosed();
 				}
 			}
 			catch (Exception ex)
@@ -610,6 +635,7 @@ namespace OniPlus.UI
 				OniPlusHudButton.RefreshActiveState();
 				deactivated = true;
 				Destroy(gameObject);
+				CycleCountdownHud.NotifyMainScreenClosed();
 			}
 		}
 
