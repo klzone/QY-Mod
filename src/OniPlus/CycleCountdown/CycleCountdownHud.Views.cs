@@ -20,7 +20,9 @@ namespace OniPlus.CycleCountdown
 			capsuleImage = capsuleRect.gameObject.AddComponent<Image>();
 			capsuleImage.sprite = PUITuning.Images.BoxBorder;
 			capsuleImage.type = Image.Type.Sliced;
-			capsuleImage.raycastTarget = false;
+			capsuleImage.raycastTarget = true;
+			CycleCountdownCapsulePointer pointer = capsuleRect.gameObject.AddComponent<CycleCountdownCapsulePointer>();
+			pointer.Bind(this);
 			capsuleOutline = capsuleRect.gameObject.AddComponent<Outline>();
 			capsuleOutline.effectColor = new Color(1f, 0.79f, 0.33f, 0.90f);
 			capsuleOutline.effectDistance = new Vector2(2f, -2f);
@@ -65,7 +67,7 @@ namespace OniPlus.CycleCountdown
 
 		private void ShowDropdown()
 		{
-			if (cleanedUp || store == null)
+			if (cleanedUp || store == null || IsHudInteractionBlocked())
 				return;
 			EnsureDropdownRoot();
 			RebuildDropdownContent();

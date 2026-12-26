@@ -4,6 +4,7 @@ using OniPlus.UI;
 using PeterHan.PLib.UI;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace OniPlus.CycleCountdown
@@ -52,6 +53,7 @@ namespace OniPlus.CycleCountdown
 		private float dropdownWidth = DropdownMaxWidth;
 		private float dropdownHeight = 200f;
 		private readonly Vector3[] cornerBuffer = new Vector3[4];
+		private readonly List<RaycastResult> raycastResults = new List<RaycastResult>(8);
 		private readonly HoverCloseStateMachine hover = new HoverCloseStateMachine();
 		private CycleTaskStore store;
 		private CycleReminderPlanner planner;
@@ -286,6 +288,7 @@ namespace OniPlus.CycleCountdown
 				newDaySubscription = -1;
 			}
 			hover.ForceClose();
+			ClearPointerState();
 			if (dropdownRoot != null)
 			{
 				dropdownRoot.gameObject.SetActive(false);
@@ -723,7 +726,12 @@ namespace OniPlus.CycleCountdown
 		{
 			if (store == null || store.Config == null || !store.Config.HudVisible || capsuleRect == null)
 				return;
-			if (OniPlusMainScreen.IsPanelOpen || CycleCountdownSettingsScreen.IsOpen || CycleCountdownDecisionDialog.IsOpen)
+			Vector2 mouse = Input.mousePosition;
+			Vector2 pointer = ScreenToCanvasLocal(mouse);
+			bool overCapsule = InsideExpanded(capsuleHoverRect, pointer, 2f);
+			bool overDropdown = hover.IsOpen && (InsideExpanded(dropdownHoverRect, pointer, 1f) || InsideExpanded(bridgeHoverRect, pointer, 1f));
+			bool overHoverArea = overCapsule || overDropdown;
+			if (IsHudInteractionBlocked() || (overHoverArea && IsPointerCoveredByForeignUI(mouse)))
 			{
 				if (dragButton >= 0)
 					CancelDrag();
@@ -735,15 +743,8 @@ namespace OniPlus.CycleCountdown
 				return;
 			}
 
-			Vector2 mouse = Input.mousePosition;
-			Vector2 pointer = ScreenToCanvasLocal(mouse);
 			if (dragButton >= 0)
-			{
-				TickDrag(mouse);
 				return;
-			}
-			bool overCapsule = InsideExpanded(capsuleHoverRect, pointer, 2f);
-			bool overDropdown = hover.IsOpen && (InsideExpanded(dropdownHoverRect, pointer, 1f) || InsideExpanded(bridgeHoverRect, pointer, 1f));
 			bool inside = overCapsule || overDropdown;
 			if (inside)
 			{
@@ -762,14 +763,95 @@ namespace OniPlus.CycleCountdown
 				if (hover.Tick(false, Time.unscaledDeltaTime))
 					HideDropdown();
 			}
+		}
 
-			if (overCapsule)
+		private bool IsHudInteractionBlocked()
+		{
+			if (cleanedUp || store == null || store.Config == null || !store.Config.HudVisible
+				|| capsuleRect == null || !capsuleRootActive())
+				return true;
+			if (OniPlusMainScreen.IsPanelOpen || CycleCountdownSettingsScreen.IsOpen || CycleCountdownDecisionDialog.IsOpen)
+				return true;
+			return IsNativeModalOverlayActive();
+		}
+
+		private static bool IsNativeModalOverlayActive()
+		{
+			ManagementMenu management = ManagementMenu.Instance;
+			if (management != null && management.IsFullscreenUIActive())
+				return true;
+			PauseScreen pause = PauseScreen.Instance;
+			return pause != null && pause.IsActive();
+		}
+
+		private bool IsPointerCoveredByForeignUI(Vector2 screenPoint)
+		{
+			UnityEngine.EventSystems.EventSystem eventSystem = UnityEngine.EventSystems.EventSystem.current;
+			if (eventSystem == null)
+				return false;
+			PointerEventData pointerData = new PointerEventData(eventSystem) { position = screenPoint };
+			raycastResults.Clear();
+			eventSystem.RaycastAll(pointerData, raycastResults);
+			for (int i = 0; i < raycastResults.Count; i++)
 			{
-				if (Input.GetMouseButtonDown(1))
-					BeginDrag(1, mouse, false);
-				else if (Input.GetMouseButtonDown(0))
-					BeginDrag(0, mouse, true);
+				GameObject hit = raycastResults[i].gameObject;
+				if (hit == null)
+					continue;
+				Transform hitTransform = hit.transform;
+				if (IsSameOrChild(hitTransform, capsuleRect) || IsSameOrChild(hitTransform, dropdownRoot))
+					return false;
+				return true;
 			}
+			return false;
+		}
+
+		private static bool IsSameOrChild(Transform target, Transform root)
+		{
+			return target != null && root != null && (target == root || target.IsChildOf(root));
+		}
+
+		internal void HandleCapsulePointerDown(PointerEventData eventData)
+		{
+			if (eventData == null || capsuleRect == null)
+				return;
+			if (eventData.button != PointerEventData.InputButton.Left
+				&& eventData.button != PointerEventData.InputButton.Right)
+				return;
+			if (IsHudInteractionBlocked() || IsPointerCoveredByForeignUI(eventData.position))
+				return;
+			int button = eventData.button == PointerEventData.InputButton.Right ? 1 : 0;
+			BeginDrag(button, eventData.position, button == 0);
+		}
+
+		internal void HandleCapsulePointerDrag(PointerEventData eventData)
+		{
+			if (eventData == null || dragButton < 0 || (int)eventData.button != dragButton)
+				return;
+			if (IsHudInteractionBlocked() || IsPointerCoveredByForeignUI(eventData.position))
+			{
+				CancelDrag();
+				return;
+			}
+			UpdateDragPosition(eventData.position);
+		}
+
+		internal void HandleCapsulePointerUp(PointerEventData eventData)
+		{
+			if (eventData == null || dragButton < 0 || (int)eventData.button != dragButton)
+				return;
+			if (IsHudInteractionBlocked() || IsPointerCoveredByForeignUI(eventData.position))
+			{
+				CancelDrag();
+				return;
+			}
+			EndDrag(true);
+		}
+
+		internal void ClearPointerState()
+		{
+			dragButton = -1;
+			dragMoved = false;
+			dragAllowClick = false;
 		}
 
 		private static bool InsideExpanded(Rect rect, Vector2 point, float padding)
@@ -794,15 +876,10 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
-		private void TickDrag(Vector2 mouse)
+		private void UpdateDragPosition(Vector2 mouse)
 		{
 			if (dragButton < 0)
 				return;
-			if (!Input.GetMouseButton(dragButton))
-			{
-				EndDrag(true);
-				return;
-			}
 			Vector2 delta = mouse - dragStartMouse;
 			if (!dragMoved && delta.sqrMagnitude >= DragThresholdPx * DragThresholdPx)
 				dragMoved = true;
@@ -867,7 +944,7 @@ namespace OniPlus.CycleCountdown
 
 		private void HandleCapsuleClick()
 		{
-			if (cleanedUp || store == null)
+			if (cleanedUp || store == null || IsHudInteractionBlocked())
 				return;
 			RefreshBoard(CycleCountdownUiSupport.GetDisplayCycle());
 			if (board != null && board.HasOverduePending)
