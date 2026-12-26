@@ -22,6 +22,7 @@ namespace OniPlus.CycleCountdown
 		{
 			BuildHeader();
 			BuildTemplateToolbar();
+			BuildTemplateSwitchRow();
 			templateNameInput = UiComponents.CreateSearchField(rootRect, "TemplateNameInput", string.Empty,
 				"新模板名称（另存为 / 新建空白时使用）", "输入新模板名称", null, null, null,
 				OnAnyInputFocus, OnAnyInputDeselect);
@@ -30,6 +31,35 @@ namespace OniPlus.CycleCountdown
 			BuildColumns();
 			BuildFooter();
 			RefreshAll();
+		}
+
+		private void BuildTemplateSwitchRow()
+		{
+			RectTransform row = UiComponents.CreateRect(rootRect, "TemplateSwitchRow");
+			UiComponents.Layout(row.gameObject, flexibleWidth: 1f, minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+			UiComponents.AddHorizontal(row.gameObject, new RectOffset(), 4f, UiComponents.AlignMiddleLeft, false, false, true, true);
+
+			TextMeshProUGUI caption = UiComponents.CreateLabel(row, "EnabledCaption", "顶部启用：", PUITuning.Fonts.TextLightStyle,
+				TextAlignmentOptions.MidlineLeft, 12, UiComponents.SubTextColor);
+			UiComponents.Layout(caption.gameObject, minWidth: 68f, preferredWidth: 68f, flexibleWidth: 0f,
+				minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
+
+			templateChipsContainer = UiComponents.CreateRect(row, "TemplateChips");
+			UiComponents.Layout(templateChipsContainer.gameObject, minWidth: 180f, flexibleWidth: 1f,
+				minHeight: 32f, preferredHeight: 32f, flexibleHeight: 0f);
+			UiComponents.AddHorizontal(templateChipsContainer.gameObject, new RectOffset(), 4f, UiComponents.AlignMiddleLeft, false, false, true, true);
+
+			Button resetCurrent = UiComponents.CreateButton(row, "ResetCurrentProgress", "重置当前",
+				"只重置当前编辑模板：保留任务清单与临时任务，清除完成/跳过状态与延迟", ResetCurrentTemplateProgress,
+				true, false, TextAlignmentOptions.Midline, 12, 4f);
+			UiComponents.Layout(resetCurrent.gameObject, minWidth: 70f, preferredWidth: 78f, flexibleWidth: 0f,
+				minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
+
+			Button resetAll = UiComponents.CreateButton(row, "ResetAllEnabledProgress", "重置全部启用",
+				"重置全部已启用模板：保留各模板任务清单与临时任务，清除完成/跳过状态与延迟", ResetAllEnabledProgress,
+				true, false, TextAlignmentOptions.Midline, 12, 4f);
+			UiComponents.Layout(resetAll.gameObject, minWidth: 88f, preferredWidth: 96f, flexibleWidth: 0f,
+				minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
 		}
 
 		private void BuildHeader()
@@ -100,12 +130,12 @@ namespace OniPlus.CycleCountdown
 		private void BuildColumns()
 		{
 			RectTransform columns = UiComponents.CreateRect(rootRect, "Columns");
-			UiComponents.Layout(columns.gameObject, flexibleWidth: 1f, minHeight: 320f, preferredHeight: 430f, flexibleHeight: 1f);
+			UiComponents.Layout(columns.gameObject, flexibleWidth: 1f, minHeight: 250f, preferredHeight: 400f, flexibleHeight: 1f);
 				UiComponents.AddHorizontal(columns.gameObject, new RectOffset(), 8f, UiComponents.AlignUpperLeft, false, true, true, true);
 
 			RectTransform listColumn = UiComponents.CreateRect(columns, "TaskListColumn");
 				UiComponents.Layout(listColumn.gameObject, minWidth: 360f, preferredWidth: 430f, flexibleWidth: 1f,
-				minHeight: 300f, preferredHeight: 420f, flexibleHeight: 1f);
+				minHeight: 240f, preferredHeight: 390f, flexibleHeight: 1f);
 				UiComponents.AddVertical(listColumn.gameObject, new RectOffset(), 5f, UiComponents.AlignUpperCenter, true, false, true, true);
 
 			listHeadingLabel = UiComponents.CreateLabel(listColumn, "ListHeading", "任务列表", PUITuning.Fonts.TextLightStyle,
@@ -113,13 +143,13 @@ namespace OniPlus.CycleCountdown
 			UiComponents.Layout(listHeadingLabel.gameObject, flexibleWidth: 1f, minHeight: 24f, preferredHeight: 24f, flexibleHeight: 0f);
 
 			RectTransform scrollRoot = UiComponents.CreateScrollView(listColumn, "TaskListScroll", new RectOffset(5, 5, 5, 5), 5f, out listContent);
-			UiComponents.Layout(scrollRoot.gameObject, flexibleWidth: 1f, minHeight: 240f, preferredHeight: 380f, flexibleHeight: 1f);
+			UiComponents.Layout(scrollRoot.gameObject, flexibleWidth: 1f, minHeight: 190f, preferredHeight: 340f, flexibleHeight: 1f);
 			listScroll = scrollRoot.GetComponent<ScrollRect>();
 			try { listScroll.verticalNormalizedPosition = 1f; } catch { }
 
 			RectTransform formColumn = UiComponents.CreateRect(columns, "FormColumn");
 				UiComponents.Layout(formColumn.gameObject, minWidth: 300f, preferredWidth: 340f, flexibleWidth: 0.9f,
-				minHeight: 300f, preferredHeight: 420f, flexibleHeight: 1f);
+				minHeight: 240f, preferredHeight: 390f, flexibleHeight: 1f);
 			Image formBackground = formColumn.gameObject.AddComponent<Image>();
 			formBackground.sprite = PUITuning.Images.BoxBorder;
 			formBackground.type = Image.Type.Sliced;
@@ -231,6 +261,7 @@ namespace OniPlus.CycleCountdown
 				try { scrollPosition = Mathf.Clamp01(listScroll.verticalNormalizedPosition); } catch { }
 			}
 			RefreshHeader();
+			RefreshTemplateChips();
 			RefreshTaskList();
 			RefreshFormCategory();
 			RefreshFormMode();
@@ -248,8 +279,18 @@ namespace OniPlus.CycleCountdown
 				return;
 			CycleTemplate active = store.Config.ActiveTemplate;
 			int taskCount = store.Config.ActiveTasks != null ? store.Config.ActiveTasks.Count : 0;
+			int enabledCount = 0;
+			if (store.Config.Templates != null)
+			{
+				for (int i = 0; i < store.Config.Templates.Count; i++)
+				{
+					if (store.Config.IsTemplateEnabled(store.Config.Templates[i].Id))
+						enabledCount++;
+				}
+			}
 			if (templateLabel != null)
-				templateLabel.text = active != null ? active.Name + "（" + taskCount + " 条）" : "未选择模板";
+				templateLabel.text = (active != null ? "选中编辑：" + active.Name + "（" + taskCount + " 条）" : "未选择模板")
+					+ " · 已启用 " + enabledCount + " 个模板";
 			if (listHeadingLabel != null)
 				listHeadingLabel.text = "任务列表（" + taskCount + " 条，按目标周期升序）";
 			SetButtonLabel(hudToggleButton, store.Config.HudVisible ? "HUD：开" : "HUD：关");
@@ -259,6 +300,35 @@ namespace OniPlus.CycleCountdown
 				prevTemplateButton.interactable = multipleTemplates;
 			if (nextTemplateButton != null)
 				nextTemplateButton.interactable = multipleTemplates;
+		}
+
+		private void RefreshTemplateChips()
+		{
+			if (templateChipsContainer == null || store == null || store.Config == null)
+				return;
+			CycleCountdownUiSupport.DestroyChildren(templateChipsContainer);
+			List<CycleTemplate> templates = store.Config.Templates;
+			if (templates == null)
+				return;
+			for (int i = 0; i < templates.Count; i++)
+			{
+				CycleTemplate template = templates[i];
+				if (template == null || string.IsNullOrEmpty(template.Id))
+					continue;
+				string templateId = template.Id;
+				bool enabled = store.Config.IsTemplateEnabled(templateId);
+				bool editing = string.Equals(templateId, store.Config.ActiveTemplateId, StringComparison.Ordinal);
+				string label = (editing ? "▶" : string.Empty) + (enabled ? "[✓] " : "[ ] ") + template.Name;
+				string tip = (enabled ? "顶部已启用，点击停用（保留任务与进度）" : "顶部未启用，点击启用")
+					+ "｜" + (editing ? "当前选中编辑" : "当前未选中编辑，可在 ←/→ 或下方切换");
+				Button chip = UiComponents.CreateButton(templateChipsContainer, "TemplateChip_" + templateId, label, tip,
+					() => ToggleTemplateEnabled(templateId), false, false, TextAlignmentOptions.Midline, 12, 4f);
+				float preferredWidth = Mathf.Clamp(52f + template.Name.Length * 12f, 72f, 160f);
+				UiComponents.Layout(chip.gameObject, minWidth: 64f, preferredWidth: preferredWidth, flexibleWidth: 0f,
+					minHeight: 30f, preferredHeight: 30f, flexibleHeight: 0f);
+				if (enabled)
+					UiComponents.SetButtonGold(chip);
+			}
 		}
 
 		private void StyleHudToggleButton(bool visible)

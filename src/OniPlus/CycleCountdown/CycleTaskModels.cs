@@ -219,8 +219,10 @@ namespace OniPlus.CycleCountdown
 	/// </summary>
 	internal sealed class CycleTaskConfig
 	{
-		public int SchemaVersion = 1;
+		public int SchemaVersion = 2;
 		public string ActiveTemplateId = CycleTaskDefaults.StandardTemplateId;
+		public List<string> EnabledTemplateIds = new List<string>();
+		public Dictionary<string, List<CycleTaskItem>> TemplateRuns = new Dictionary<string, List<CycleTaskItem>>(StringComparer.Ordinal);
 		public int NextCreatedOrder = 1;
 		public bool HudVisible = true;
 		public bool HudHasCustomPosition;
@@ -228,7 +230,32 @@ namespace OniPlus.CycleCountdown
 		public float HudYRatio;
 		public List<CycleCategory> Categories = new List<CycleCategory>();
 		public List<CycleTemplate> Templates = new List<CycleTemplate>();
-		public List<CycleTaskItem> ActiveTasks = new List<CycleTaskItem>();
+		/// <summary>
+		/// Compatibility view of the selected editing template's runtime list. The
+		/// backing storage is TemplateRuns so each template keeps independent progress.
+		/// An explicitly empty run stays empty instead of being repopulated.
+		/// </summary>
+		public List<CycleTaskItem> ActiveTasks
+		{
+			get
+			{
+				string id = ActiveTemplateId ?? string.Empty;
+				if (TemplateRuns == null)
+					TemplateRuns = new Dictionary<string, List<CycleTaskItem>>(StringComparer.Ordinal);
+				List<CycleTaskItem> run;
+				if (id.Length > 0 && TemplateRuns.TryGetValue(id, out run) && run != null)
+					return run;
+				return new List<CycleTaskItem>();
+			}
+			set
+			{
+				string id = ActiveTemplateId ?? string.Empty;
+				if (TemplateRuns == null)
+					TemplateRuns = new Dictionary<string, List<CycleTaskItem>>(StringComparer.Ordinal);
+				if (id.Length > 0)
+					TemplateRuns[id] = value ?? new List<CycleTaskItem>();
+			}
+		}
 
 		public CycleTaskConfig Clone()
 		{
@@ -242,12 +269,33 @@ namespace OniPlus.CycleCountdown
 				HudXRatio = HudXRatio,
 				HudYRatio = HudYRatio
 			};
+			if (EnabledTemplateIds != null)
+			{
+				for (int i = 0; i < EnabledTemplateIds.Count; i++)
+					copy.EnabledTemplateIds.Add(EnabledTemplateIds[i]);
+			}
 			for (int i = 0; i < Categories.Count; i++)
 				copy.Categories.Add(Categories[i].Clone());
 			for (int i = 0; i < Templates.Count; i++)
 				copy.Templates.Add(Templates[i].Clone());
-			for (int i = 0; i < ActiveTasks.Count; i++)
-				copy.ActiveTasks.Add(ActiveTasks[i].Clone());
+			if (TemplateRuns != null)
+			{
+				foreach (KeyValuePair<string, List<CycleTaskItem>> pair in TemplateRuns)
+				{
+					var run = new List<CycleTaskItem>();
+					if (pair.Value != null)
+					{
+						for (int i = 0; i < pair.Value.Count; i++)
+						{
+							if (pair.Value[i] != null)
+								run.Add(pair.Value[i].Clone());
+						}
+					}
+					copy.TemplateRuns[pair.Key] = run;
+				}
+			}
+			if (!string.IsNullOrEmpty(copy.ActiveTemplateId) && !copy.TemplateRuns.ContainsKey(copy.ActiveTemplateId))
+				copy.TemplateRuns[copy.ActiveTemplateId] = new List<CycleTaskItem>();
 			return copy;
 		}
 
@@ -276,6 +324,26 @@ namespace OniPlus.CycleCountdown
 		}
 
 		public CycleTemplate ActiveTemplate => FindTemplate(ActiveTemplateId);
+
+		public bool IsTemplateEnabled(string templateId)
+		{
+			if (EnabledTemplateIds == null || string.IsNullOrEmpty(templateId))
+				return false;
+			for (int i = 0; i < EnabledTemplateIds.Count; i++)
+			{
+				if (string.Equals(EnabledTemplateIds[i], templateId, StringComparison.Ordinal))
+					return true;
+			}
+			return false;
+		}
+
+		public List<CycleTaskItem> FindRun(string templateId)
+		{
+			if (TemplateRuns == null || string.IsNullOrEmpty(templateId))
+				return null;
+			List<CycleTaskItem> run;
+			return TemplateRuns.TryGetValue(templateId, out run) ? run : null;
+		}
 	}
 
 	/// <summary>
@@ -309,6 +377,42 @@ namespace OniPlus.CycleCountdown
 		public int PendingCount;
 		public int OverdueCount;
 		public CycleRgb HeaderColor = CycleTaskCalculator.NeutralColor;
+	}
+
+	/// <summary>One enabled template's independent runtime board.</summary>
+	internal sealed class CycleTemplateBoard
+	{
+		public string TemplateId = string.Empty;
+		public string TemplateName = string.Empty;
+		public string ShortName = string.Empty;
+		public int EnabledOrder;
+		public CycleTaskBoard Board;
+	}
+
+	/// <summary>One row in the stacked top HUD. Placeholder rows use no pending task.</summary>
+	internal sealed class CycleHudRow
+	{
+		public string TemplateId = string.Empty;
+		public string TemplateName = string.Empty;
+		public string ShortName = string.Empty;
+		public int EnabledOrder;
+		public int RowIndex;
+		public CycleTaskBoard Board;
+		public CycleTaskDisplay Display;
+		public bool HasPending;
+		public bool IsPlaceholder;
+		public bool IsOverdue;
+		public int Remaining;
+	}
+
+	/// <summary>Task display paired with the enabled template that owns its runtime.</summary>
+	internal sealed class CycleTemplateTaskDisplay
+	{
+		public string TemplateId = string.Empty;
+		public string TemplateName = string.Empty;
+		public string ShortName = string.Empty;
+		public int EnabledOrder;
+		public CycleTaskDisplay Display;
 	}
 
 	/// <summary>
@@ -389,7 +493,7 @@ namespace OniPlus.CycleCountdown
 			List<CycleTemplate> templates = CreateBuiltInTemplates();
 			var config = new CycleTaskConfig
 			{
-				SchemaVersion = 1,
+				SchemaVersion = 2,
 				ActiveTemplateId = StandardTemplateId,
 				NextCreatedOrder = 6,
 				HudVisible = true,
@@ -397,14 +501,17 @@ namespace OniPlus.CycleCountdown
 				HudXRatio = 0f,
 				HudYRatio = 0f,
 				Categories = CreateBuiltInCategories(),
-				Templates = templates
+				Templates = templates,
+				EnabledTemplateIds = new List<string> { StandardTemplateId }
 			};
 			CycleTemplate standard = config.ActiveTemplate;
+			var standardRun = new List<CycleTaskItem>();
 			if (standard != null)
 			{
 				for (int i = 0; i < standard.Tasks.Count; i++)
-					config.ActiveTasks.Add(standard.Tasks[i].Clone());
+					standardRun.Add(standard.Tasks[i].Clone());
 			}
+			config.TemplateRuns[StandardTemplateId] = standardRun;
 			return config;
 		}
 

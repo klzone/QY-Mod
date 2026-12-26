@@ -20,6 +20,20 @@ namespace OniPlus.Tests
 			};
 		}
 
+		private static CycleTaskConfig MultiTemplateConfig()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			config.EnabledTemplateIds.Add(CycleTaskDefaults.CompactTemplateId);
+			if (!config.TemplateRuns.ContainsKey(CycleTaskDefaults.CompactTemplateId))
+			{
+				var run = new List<CycleTaskItem>();
+				foreach (CycleTaskItem task in config.FindTemplate(CycleTaskDefaults.CompactTemplateId).Tasks)
+					run.Add(task.Clone());
+				config.TemplateRuns[CycleTaskDefaults.CompactTemplateId] = run;
+			}
+			return config;
+		}
+
 		[Theory]
 		[InlineData(0, 1)]
 		[InlineData(9, 10)]
@@ -472,6 +486,196 @@ namespace OniPlus.Tests
 			CycleTaskBoard skipped = CycleTaskCalculator.BuildBoard(config.ActiveTasks, 1);
 			Assert.Equal("已跳过", CycleTaskCalculator.BuildDropdownCountdownText(skipped.Tasks[0]));
 			Assert.Equal("—", CycleTaskCalculator.BuildDropdownCountdownText(null));
+		}
+
+		[Fact]
+		public void EnabledTemplateBoards_KeepIndependentSpansColorsAndOverduePulses()
+		{
+			CycleTaskConfig config = MultiTemplateConfig();
+			List<CycleTemplateBoard> boards = CycleTaskCalculator.BuildEnabledTemplateBoards(config, 6);
+			Assert.Equal(2, boards.Count);
+			CycleTemplateBoard standard = boards[0];
+			CycleTemplateBoard compact = boards[1];
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, standard.TemplateId);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, compact.TemplateId);
+			Assert.Equal(0, standard.EnabledOrder);
+			Assert.Equal(1, compact.EnabledOrder);
+			Assert.Equal(10, standard.Board.Tasks[0].Span);
+			Assert.Equal(0, standard.Board.Tasks[0].SpanStartCycle);
+			Assert.Equal(15, compact.Board.Tasks[0].Span);
+			Assert.Equal(0, compact.Board.Tasks[0].SpanStartCycle);
+			Assert.Equal(0.4f, standard.Board.NearestPending.Ratio, 3);
+			Assert.Equal(0.6f, compact.Board.NearestPending.Ratio, 3);
+			Assert.NotEqual(standard.Board.NearestPending.Color, compact.Board.NearestPending.Color);
+
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 10);
+			Assert.Equal(2, rows.Count);
+			CycleHudRow overdueRow = rows[0];
+			CycleHudRow normalRow = rows[1];
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, overdueRow.TemplateId);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, normalRow.TemplateId);
+			Assert.True(overdueRow.IsOverdue);
+			Assert.True(overdueRow.Board.HasOverduePending);
+			Assert.False(normalRow.IsOverdue);
+			Assert.False(normalRow.Board.HasOverduePending);
+			double halfPeriod = CycleTaskCalculator.OverduePulsePeriodSeconds * 0.5;
+			Assert.Equal(CycleTaskCalculator.OverdueRed,
+				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, 0.0));
+			Assert.Equal(CycleTaskCalculator.OverdueFlashBright,
+				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, halfPeriod));
+			Assert.NotEqual(
+				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, 0.0),
+				CycleCountdownHudPalette.CapsuleBackground(overdueRow.Board, halfPeriod));
+			CycleRgb normalAtStart = CycleCountdownHudPalette.CapsuleBackground(normalRow.Board, 0.0);
+			CycleRgb normalAtHalf = CycleCountdownHudPalette.CapsuleBackground(normalRow.Board, halfPeriod);
+			Assert.Equal(normalRow.Board.NearestPending.Color, normalAtStart);
+			Assert.Equal(normalAtStart, normalAtHalf);
+		}
+
+		[Fact]
+		public void HudRows_SortByUrgency_WithStableEnabledOrderAndPlaceholderLast()
+		{
+			CycleTaskConfig tied = MultiTemplateConfig();
+			tied.FindRun(CycleTaskDefaults.CompactTemplateId)[0].TargetCycle = 10;
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(tied, 1);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, rows[0].TemplateId);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, rows[1].TemplateId);
+			Assert.Equal(9, rows[0].Remaining);
+			Assert.Equal(9, rows[1].Remaining);
+
+			var reversed = new List<string> { CycleTaskDefaults.CompactTemplateId, CycleTaskDefaults.StandardTemplateId };
+			tied.EnabledTemplateIds = reversed;
+			List<CycleHudRow> reversedRows = CycleTaskCalculator.BuildHudRows(tied, 1);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, reversedRows[0].TemplateId);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, reversedRows[1].TemplateId);
+
+			CycleTaskConfig remaining = MultiTemplateConfig();
+			remaining.FindRun(CycleTaskDefaults.CompactTemplateId)[0].TargetCycle = 5;
+			List<CycleHudRow> remainingRows = CycleTaskCalculator.BuildHudRows(remaining, 6);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, remainingRows[0].TemplateId);
+			Assert.Equal(-1, remainingRows[0].Remaining);
+			Assert.True(remainingRows[0].IsOverdue);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, remainingRows[1].TemplateId);
+			Assert.Equal(4, remainingRows[1].Remaining);
+
+			CycleTaskConfig placeholder = MultiTemplateConfig();
+			foreach (CycleTaskItem task in placeholder.FindRun(CycleTaskDefaults.StandardTemplateId))
+				task.Status = CycleTaskStatus.Completed;
+			List<CycleHudRow> placeholderRows = CycleTaskCalculator.BuildHudRows(placeholder, 6);
+			Assert.Equal(2, placeholderRows.Count);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, placeholderRows[0].TemplateId);
+			Assert.False(placeholderRows[0].IsPlaceholder);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, placeholderRows[1].TemplateId);
+			Assert.True(placeholderRows[1].IsPlaceholder);
+			Assert.False(placeholderRows[1].HasPending);
+			Assert.Null(placeholderRows[1].Display);
+			Assert.Equal("无待办", CycleTaskCalculator.BuildHudRowTitle(placeholderRows[1], 2));
+		}
+
+		[Fact]
+		public void HudRows_ShowAtMostFiveTemplates_AndAllEnabledBoardsRemainAvailable()
+		{
+			CycleTaskConfig config = MultiTemplateConfig();
+			for (int i = 0; i < 4; i++)
+			{
+				string id = "extra-" + i;
+				string title = "附加任务" + i;
+				CycleTaskItem templateTask = Task(25, 1, id + "-t", CycleTaskDefaults.SurvivalCategoryId, title);
+				config.Templates.Add(new CycleTemplate
+				{
+					Id = id,
+					Name = "附加" + i + "任务",
+					Tasks = new List<CycleTaskItem> { templateTask }
+				});
+				config.TemplateRuns[id] = new List<CycleTaskItem> { templateTask.Clone() };
+				config.EnabledTemplateIds.Add(id);
+			}
+			Assert.Equal(6, CycleTaskCalculator.BuildEnabledTemplateBoards(config, 1).Count);
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 1);
+			Assert.Equal(5, rows.Count);
+			Assert.Equal(5, CycleCountdownHudLayout.CapsuleMaxVisibleRows);
+			for (int i = 0; i < rows.Count; i++)
+				Assert.Equal(i, rows[i].RowIndex);
+			Assert.Equal(2, CycleTaskCalculator.BuildHudRows(config, 1, 2).Count);
+		}
+
+		[Fact]
+		public void ShortTemplateNames_AndHudAndDropdownTitlePrefixes_AreCondensedOnlyForMultipleTemplates()
+		{
+			Assert.Equal("主星", CycleTaskCalculator.ShortTemplateName("主星任务"));
+			Assert.Equal("副星", CycleTaskCalculator.ShortTemplateName("副星任务"));
+			Assert.Equal("标准开荒", CycleTaskCalculator.ShortTemplateName("标准开荒节奏"));
+			Assert.Equal("超长模板", CycleTaskCalculator.ShortTemplateName("超长模板名字"));
+			Assert.Equal("模板", CycleTaskCalculator.ShortTemplateName(""));
+
+			CycleTaskConfig config = MultiTemplateConfig();
+			config.FindTemplate(CycleTaskDefaults.StandardTemplateId).Name = "主星任务";
+			config.FindTemplate(CycleTaskDefaults.CompactTemplateId).Name = "副星任务";
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 10);
+			Assert.Equal("主星", rows[0].ShortName);
+			Assert.Equal("副星", rows[1].ShortName);
+			Assert.Equal("主星·" + rows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[0], 2));
+			Assert.Equal(rows[1].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[1], 2));
+
+			CycleTaskConfig single = CycleTaskDefaults.CreateDefaultConfig();
+			List<CycleHudRow> singleRows = CycleTaskCalculator.BuildHudRows(single, 4);
+			Assert.Equal(singleRows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(singleRows[0], 1));
+
+			List<CycleTemplateTaskDisplay> overdue = CycleTaskCalculator.CollectOverdueTemplateTasks(config, 15);
+			Assert.Equal(2, overdue.Count);
+			Assert.Equal("[主星] " + overdue[0].Display.Task.Title, CycleTaskCalculator.BuildDropdownTaskTitle(overdue[0], 2));
+			Assert.Equal("[副星] " + overdue[1].Display.Task.Title, CycleTaskCalculator.BuildDropdownTaskTitle(overdue[1], 2));
+			Assert.Equal(overdue[0].Display.Task.Title, CycleTaskCalculator.BuildDropdownTaskTitle(overdue[0], 1));
+		}
+
+		[Fact]
+		public void CollectOverdueTemplateTasks_AggregatesEnabledRunsAndExcludesHandledTasks()
+		{
+			CycleTaskConfig config = MultiTemplateConfig();
+			List<CycleTemplateTaskDisplay> overdue = CycleTaskCalculator.CollectOverdueTemplateTasks(config, 15);
+			Assert.Equal(2, overdue.Count);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, overdue[0].TemplateId);
+			Assert.Equal("标准开荒节奏", overdue[0].TemplateName);
+			Assert.Equal("标准开荒", overdue[0].ShortName);
+			Assert.Equal(-5, overdue[0].Display.Remaining);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, overdue[1].TemplateId);
+			Assert.Equal(0, overdue[1].Display.Remaining);
+			Assert.Equal(15, overdue[1].Display.TargetCycle);
+			Assert.All(overdue, item => Assert.True(item.Display.IsPending && item.Display.IsOverdue));
+
+			config.FindRun(CycleTaskDefaults.StandardTemplateId)[0].Status = CycleTaskStatus.Completed;
+			List<CycleTemplateTaskDisplay> afterComplete = CycleTaskCalculator.CollectOverdueTemplateTasks(config, 15);
+			Assert.Single(afterComplete);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, afterComplete[0].TemplateId);
+
+			config.FindRun(CycleTaskDefaults.CompactTemplateId)[0].Status = CycleTaskStatus.Skipped;
+			Assert.Empty(CycleTaskCalculator.CollectOverdueTemplateTasks(config, 15));
+		}
+
+		[Fact]
+		public void BuildEnabledSummaryBoard_AggregatesCountsAndOverdueStateAcrossTemplates()
+		{
+			CycleTaskConfig config = MultiTemplateConfig();
+			CycleTaskBoard summary = CycleTaskCalculator.BuildEnabledSummaryBoard(config, 15);
+			Assert.True(summary.HasPending);
+			Assert.True(summary.HasOverduePending);
+			Assert.Equal(9, summary.PendingCount);
+			Assert.Equal(2, summary.OverdueCount);
+			Assert.Equal(9, summary.Tasks.Count);
+			Assert.NotNull(summary.NearestPending);
+			Assert.Equal(10, summary.NearestPending.TargetCycle);
+			Assert.Equal(-5, summary.NearestPending.Remaining);
+			Assert.Equal(summary.NearestPending.Color, summary.HeaderColor);
+
+			CycleTaskConfig noEnabled = CycleTaskDefaults.CreateDefaultConfig();
+			noEnabled.EnabledTemplateIds.Clear();
+			CycleTaskBoard empty = CycleTaskCalculator.BuildEnabledSummaryBoard(noEnabled, 15);
+			Assert.False(empty.HasPending);
+			Assert.False(empty.HasOverduePending);
+			Assert.Equal(0, empty.PendingCount);
+			Assert.Equal(0, empty.OverdueCount);
+			Assert.Null(empty.NearestPending);
+			Assert.Equal(CycleTaskCalculator.NeutralColor, empty.HeaderColor);
 		}
 
 		[Theory]

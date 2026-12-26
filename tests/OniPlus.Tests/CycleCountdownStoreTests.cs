@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using Newtonsoft.Json.Linq;
 using OniPlus.CycleCountdown;
 using Xunit;
 
@@ -212,12 +214,14 @@ namespace OniPlus.Tests
 			Assert.Empty(store.Config.FindTemplate(blankId).Tasks);
 			Assert.True(store.AddTask(7, CycleTaskDefaults.CustomCategoryId, "定制第一步", ""));
 
-			// Switch back to compact loads its saved template structure and resets runtime progress.
+			// Each template owns its runtime progress; switching back keeps compact's own state.
 			Assert.True(store.SwitchTemplate(CycleTaskDefaults.CompactTemplateId));
 			Assert.Equal(5, store.Config.ActiveTasks.Count);
-			Assert.All(store.Config.ActiveTasks, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.Equal(CycleTaskStatus.Completed, store.Config.ActiveTasks[0].Status);
+			Assert.Contains(store.Config.ActiveTasks, t => t.Title == "自定义延长任务");
 			Assert.True(store.SwitchTemplate(blankId));
-			Assert.Empty(store.Config.ActiveTasks);
+			Assert.Single(store.Config.ActiveTasks);
+			Assert.Equal("定制第一步", store.Config.ActiveTasks[0].Title);
 
 			Assert.False(store.DeleteTemplate("does-not-exist"));
 			Assert.True(store.DeleteTemplate(blankId));
@@ -439,6 +443,228 @@ namespace OniPlus.Tests
 			Assert.True(store.MarkCompleted(store.Config.ActiveTasks[0].Id));
 			Assert.False(store.SwitchTemplate(""));
 			Assert.Equal(CycleTaskStatus.Completed, store.Config.ActiveTasks[0].Status);
+		}
+
+		[Fact]
+		public void LegacyV1Json_MigratesEnabledTemplateAndActiveTasks_WithStableRoundTrip()
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(configPath));
+			var legacy = new JObject
+			{
+				["schema_version"] = 1,
+				["active_template_id"] = CycleTaskDefaults.CompactTemplateId,
+				["next_created_order"] = 5,
+				["hud_visible"] = true,
+				["hud_has_custom_position"] = false,
+				["hud_x_ratio"] = 0.25f,
+				["hud_y_ratio"] = 0.5f,
+				["categories"] = new JArray(),
+				["templates"] = new JArray
+				{
+					new JObject
+					{
+						["id"] = CycleTaskDefaults.CompactTemplateId,
+						["name"] = "紧凑节奏",
+						["built_in"] = true,
+						["tasks"] = new JArray
+						{
+							new JObject
+							{
+								["id"] = "cmp-1", ["target_cycle"] = 15,
+								["category_id"] = CycleTaskDefaults.SurvivalCategoryId,
+								["title"] = "基础营地", ["note"] = "", ["created_order"] = 1
+							},
+							new JObject
+							{
+								["id"] = "cmp-2", ["target_cycle"] = 35,
+								["category_id"] = CycleTaskDefaults.EnergyCategoryId,
+								["title"] = "稳定供电", ["note"] = "", ["created_order"] = 2
+							}
+						}
+					}
+				},
+				["active_tasks"] = new JArray
+				{
+					new JObject
+					{
+						["id"] = "cmp-1", ["target_cycle"] = 20,
+						["category_id"] = CycleTaskDefaults.SurvivalCategoryId,
+						["title"] = "基础营地", ["note"] = "旧版延迟进度",
+						["status"] = (int)CycleTaskStatus.Pending,
+						["created_order"] = 1,
+						["span_start_cycle"] = 15, ["span"] = 5, ["snooze_count"] = 2
+					},
+					new JObject
+					{
+						["id"] = "cmp-2", ["target_cycle"] = 35,
+						["category_id"] = CycleTaskDefaults.EnergyCategoryId,
+						["title"] = "稳定供电", ["note"] = "",
+						["status"] = (int)CycleTaskStatus.Completed,
+						["created_order"] = 2,
+						["span_start_cycle"] = 0, ["span"] = 0, ["snooze_count"] = 0
+					}
+				}
+			};
+			File.WriteAllText(configPath, legacy.ToString());
+
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.False(store.LoadedFromCorruptBackup);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, store.Config.ActiveTemplateId);
+			Assert.Equal(new[] { CycleTaskDefaults.CompactTemplateId }, store.Config.EnabledTemplateIds.ToArray());
+			List<CycleTaskItem> run = store.Config.FindRun(CycleTaskDefaults.CompactTemplateId);
+			Assert.NotNull(run);
+			Assert.Equal(2, run.Count);
+			Assert.Equal(20, run[0].TargetCycle);
+			Assert.Equal(CycleTaskStatus.Pending, run[0].Status);
+			Assert.Equal(15, run[0].SpanStartCycle);
+			Assert.Equal(5, run[0].Span);
+			Assert.Equal(2, run[0].SnoozeCount);
+			Assert.Equal("旧版延迟进度", run[0].Note);
+			Assert.Equal(CycleTaskStatus.Completed, run[1].Status);
+			Assert.Equal(0, run[1].SnoozeCount);
+
+			Assert.True(store.Save());
+			string saved = File.ReadAllText(configPath);
+			JObject savedRoot = JObject.Parse(saved);
+			Assert.Equal(2, (int)savedRoot["schema_version"]);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, (string)savedRoot["enabled_template_ids"][0]);
+			Assert.IsType<JArray>(savedRoot["template_runs"][CycleTaskDefaults.CompactTemplateId]);
+			Assert.IsType<JArray>(savedRoot["active_tasks"]);
+			Assert.Equal(2, ((JArray)savedRoot["active_tasks"]).Count);
+
+			CycleTaskStore reloaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Equal(new[] { CycleTaskDefaults.CompactTemplateId }, reloaded.Config.EnabledTemplateIds.ToArray());
+			List<CycleTaskItem> reloadedRun = reloaded.Config.FindRun(CycleTaskDefaults.CompactTemplateId);
+			Assert.Equal(20, reloadedRun[0].TargetCycle);
+			Assert.Equal(15, reloadedRun[0].SpanStartCycle);
+			Assert.Equal(5, reloadedRun[0].Span);
+			Assert.Equal(2, reloadedRun[0].SnoozeCount);
+			Assert.Equal(CycleTaskStatus.Completed, reloadedRun[1].Status);
+			Assert.True(reloaded.Save());
+			Assert.Equal(saved, File.ReadAllText(configPath));
+		}
+
+		[Fact]
+		public void NewAndSaveAsTemplates_JoinEnabledSet_WithoutReplacingExisting_AndDeleteRemovesThem()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId }, store.Config.EnabledTemplateIds.ToArray());
+
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.CompactTemplateId));
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, store.Config.ActiveTemplateId);
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId }, store.Config.EnabledTemplateIds.ToArray());
+
+			Assert.True(store.SaveAsNewTemplate("主星任务"));
+			string mainId = store.Config.ActiveTemplateId;
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId, mainId }, store.Config.EnabledTemplateIds.ToArray());
+			Assert.Equal(mainId, store.Config.ActiveTemplateId);
+
+			Assert.True(store.CreateBlankTemplate("副星任务"));
+			string subId = store.Config.ActiveTemplateId;
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId, mainId, subId }, store.Config.EnabledTemplateIds.ToArray());
+			Assert.Equal(subId, store.Config.ActiveTemplateId);
+
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.StandardTemplateId));
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId, mainId, subId }, store.Config.EnabledTemplateIds.ToArray());
+			Assert.Equal(5, store.Config.ActiveTasks.Count);
+
+			Assert.True(store.SetTemplateEnabled(subId, false));
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId, mainId }, store.Config.EnabledTemplateIds.ToArray());
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, store.Config.ActiveTemplateId);
+			Assert.NotNull(store.Config.FindRun(subId));
+			Assert.True(store.SetTemplateEnabled(subId, true));
+			Assert.Contains(subId, store.Config.EnabledTemplateIds);
+			Assert.False(store.SetTemplateEnabled("missing-template", true));
+			Assert.NotEqual(string.Empty, store.LastError);
+
+			Assert.True(store.DeleteTemplate(mainId));
+			Assert.DoesNotContain(mainId, store.Config.EnabledTemplateIds);
+			Assert.Null(store.Config.FindRun(mainId));
+			Assert.True(store.SwitchTemplate(subId));
+			Assert.True(store.DeleteTemplate(subId));
+			Assert.DoesNotContain(subId, store.Config.EnabledTemplateIds);
+			Assert.Equal(CycleTaskDefaults.StandardTemplateId, store.Config.ActiveTemplateId);
+
+			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId }, loaded.Config.EnabledTemplateIds.ToArray());
+			Assert.Null(loaded.Config.FindTemplate(mainId));
+			Assert.Null(loaded.Config.FindTemplate(subId));
+			Assert.Null(loaded.Config.FindRun(mainId));
+			Assert.Null(loaded.Config.FindRun(subId));
+		}
+
+		[Fact]
+		public void EnabledTemplates_KeepIndependentProgress_AndResetApisHaveDistinctScope()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.SetTemplateEnabled(CycleTaskDefaults.CompactTemplateId, true));
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId, CycleTaskDefaults.CompactTemplateId }, store.Config.EnabledTemplateIds.ToArray());
+			List<CycleTaskItem> standardRun = store.Config.FindRun(CycleTaskDefaults.StandardTemplateId);
+			List<CycleTaskItem> compactRun = store.Config.FindRun(CycleTaskDefaults.CompactTemplateId);
+			Assert.NotNull(standardRun);
+			Assert.NotNull(compactRun);
+
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.StandardTemplateId, standardRun[0].Id));
+			Assert.True(store.SnoozeTask(CycleTaskDefaults.StandardTemplateId, standardRun[2].Id, 12));
+			Assert.True(store.AddTask(CycleTaskDefaults.CompactTemplateId, 110, CycleTaskDefaults.ExplorationCategoryId, "副星临时任务", ""));
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.CompactTemplateId, compactRun[0].Id));
+			Assert.True(store.MarkSkipped(CycleTaskDefaults.CompactTemplateId, compactRun[1].Id));
+			Assert.True(store.SnoozeTask(CycleTaskDefaults.CompactTemplateId, compactRun[2].Id, 20));
+
+			Assert.Equal(CycleTaskStatus.Completed, standardRun[0].Status);
+			Assert.Equal(CycleTaskStatus.Completed, compactRun[0].Status);
+			Assert.Equal(CycleTaskStatus.Pending, standardRun[1].Status);
+			Assert.Equal(CycleTaskStatus.Skipped, compactRun[1].Status);
+			Assert.Equal(55, standardRun[2].TargetCycle);
+			Assert.Equal(50, standardRun[2].SpanStartCycle);
+			Assert.Equal(5, standardRun[2].Span);
+			Assert.Equal(1, standardRun[2].SnoozeCount);
+			Assert.Equal(65, compactRun[2].TargetCycle);
+			Assert.Equal(60, compactRun[2].SpanStartCycle);
+			Assert.Equal(5, compactRun[2].Span);
+			Assert.Equal(1, compactRun[2].SnoozeCount);
+			Assert.Equal(5, compactRun.Count);
+			Assert.Equal(5, standardRun.Count);
+
+			// Switching edits only; both runs keep their own state.
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.StandardTemplateId));
+			Assert.Equal(CycleTaskStatus.Completed, store.Config.FindRun(CycleTaskDefaults.StandardTemplateId)[0].Status);
+			Assert.Equal(CycleTaskStatus.Skipped, store.Config.FindRun(CycleTaskDefaults.CompactTemplateId)[1].Status);
+
+			// Compatibility alias resets the selected editing template only.
+			Assert.True(store.ResetAllProgress());
+			Assert.All(standardRun, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.All(standardRun, t => Assert.Equal(0, t.SnoozeCount));
+			Assert.Equal(50, standardRun[2].TargetCycle);
+			Assert.Equal(CycleTaskStatus.Completed, compactRun[0].Status);
+			Assert.Equal(CycleTaskStatus.Skipped, compactRun[1].Status);
+			Assert.Equal(65, compactRun[2].TargetCycle);
+
+			Assert.True(store.ResetAllEnabledProgress());
+			Assert.All(standardRun, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.All(compactRun, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.All(compactRun, t => Assert.Equal(0, t.SnoozeCount));
+			Assert.Equal(60, compactRun[2].TargetCycle);
+			Assert.Equal(0, compactRun[2].Span);
+			Assert.Equal(0, compactRun[2].SpanStartCycle);
+			Assert.Equal(5, compactRun.Count);
+			Assert.Contains(compactRun, t => t.Title == "副星临时任务" && t.TargetCycle == 110);
+
+			// Disabled templates keep their progress when enabled templates are reset.
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.CompactTemplateId));
+			Assert.True(store.ResetCurrentTemplateProgress());
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.CompactTemplateId, compactRun[0].Id));
+			Assert.True(store.SetTemplateEnabled(CycleTaskDefaults.CompactTemplateId, false));
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.StandardTemplateId));
+			Assert.True(store.MarkSkipped(CycleTaskDefaults.StandardTemplateId, standardRun[1].Id));
+			Assert.True(store.ResetAllEnabledProgress());
+			Assert.All(standardRun, t => Assert.Equal(CycleTaskStatus.Pending, t.Status));
+			Assert.Equal(CycleTaskStatus.Completed, compactRun[0].Status);
+
+			CycleTaskStore reloaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Equal(new[] { CycleTaskDefaults.StandardTemplateId }, reloaded.Config.EnabledTemplateIds.ToArray());
+			Assert.Equal(CycleTaskStatus.Completed, reloaded.Config.FindRun(CycleTaskDefaults.CompactTemplateId)[0].Status);
+			Assert.Equal(5, reloaded.Config.FindRun(CycleTaskDefaults.CompactTemplateId).Count);
 		}
 	}
 }

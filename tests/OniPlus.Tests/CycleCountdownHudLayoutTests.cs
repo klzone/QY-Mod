@@ -284,6 +284,93 @@ namespace OniPlus.Tests
 			}
 		}
 
+		[Fact]
+		public void CapsuleStack_UsesFixedRowGeometry_WithTemplateColumnSharingClockGeometry()
+		{
+			Assert.Equal(3f, CycleCountdownHudLayout.CapsuleRowSpacing, 3);
+			Assert.Equal(5, CycleCountdownHudLayout.CapsuleMaxVisibleRows);
+			Assert.Equal(26f, CycleCountdownHudLayout.CapsuleStackHeight(1), 3);
+			Assert.Equal(55f, CycleCountdownHudLayout.CapsuleStackHeight(2), 3);
+			Assert.Equal(84f, CycleCountdownHudLayout.CapsuleStackHeight(3), 3);
+			Assert.Equal(142f, CycleCountdownHudLayout.CapsuleStackHeight(5), 3);
+			Assert.Equal(26f, CycleCountdownHudLayout.CapsuleStackHeight(0), 3);
+			Assert.Equal(142f, CycleCountdownHudLayout.CapsuleStackHeight(9), 3);
+			Assert.Equal(0f, CycleCountdownHudLayout.CapsuleRowTopOffset(0), 3);
+			Assert.Equal(29f, CycleCountdownHudLayout.CapsuleRowTopOffset(1), 3);
+			Assert.Equal(58f, CycleCountdownHudLayout.CapsuleRowTopOffset(2), 3);
+			Assert.Equal(116f, CycleCountdownHudLayout.CapsuleRowTopOffset(4), 3);
+
+			for (int rowCount = 0; rowCount <= 8; rowCount++)
+			{
+				CycleHudSize stack = CycleCountdownHudLayout.CapsuleStackSize(1920f, rowCount);
+				Assert.Equal(322f, stack.Width, 3);
+				Assert.Equal(CycleCountdownHudLayout.CapsuleStackHeight(rowCount), stack.Height, 3);
+				Assert.True(stack.Height >= 26f);
+				Assert.True(stack.Height <= 142f);
+				int visible = CycleCountdownHudLayout.ClampVisibleRowCount(rowCount);
+				Assert.InRange(visible, 1, 5);
+				float stackedHeight = visible * 26f + (visible - 1) * 3f;
+				Assert.Equal(stackedHeight, stack.Height, 3);
+			}
+
+			float clockLeft = CycleCountdownHudLayout.CapsuleClockLeftOffset();
+			float clockRight = clockLeft + CycleCountdownHudLayout.CapsuleClockSize().Width;
+			float badgeLeft = CycleCountdownHudLayout.CapsuleBadgeLeftOffset();
+			float badgeRight = badgeLeft + CycleCountdownHudLayout.CapsuleBadgeSize().Width;
+			float titleLeft = CycleCountdownHudLayout.CapsuleTitleLeftOffset();
+			CycleHudSize title = CycleCountdownHudLayout.CapsuleTitleSize(322f);
+			Assert.Equal(3f, clockLeft, 3);
+			Assert.Equal(48f, CycleCountdownHudLayout.CapsuleClockSize().Width, 3);
+			Assert.Equal(51f, clockRight, 3);
+			Assert.Equal(55f, badgeLeft, 3);
+			Assert.Equal(clockRight + 4f, badgeLeft, 3);
+			Assert.Equal(78f, CycleCountdownHudLayout.CapsuleBadgeSize().Width, 3);
+			Assert.Equal(133f, badgeRight, 3);
+			Assert.Equal(137f, titleLeft, 3);
+			Assert.Equal(badgeRight + 4f, titleLeft, 3);
+			Assert.Equal(182f, title.Width, 3);
+			Assert.Equal(319f, titleLeft + title.Width, 3);
+			Assert.True(titleLeft + title.Width + CycleCountdownHudLayout.CapsuleInnerPadding <= 322f + 0.001f);
+			Assert.True(clockRight < badgeLeft && badgeRight < titleLeft);
+
+			Assert.Equal(24f, CycleCountdownHudLayout.CapsuleClockTextSize().Height, 3);
+			Assert.Equal(24f, CycleCountdownHudLayout.CapsuleBadgeTextSize().Height, 3);
+			Assert.Equal(24f, title.Height, 3);
+			Assert.InRange(CycleCountdownHudLayout.CapsuleTemplateNameFontSize, 10, 11);
+			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleTemplateNameFontSize, 24f));
+			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleClockFontSize, 24f));
+			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleCountdownFontSize, 24f));
+			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleTitleFontSize, 24f));
+		}
+
+		[Fact]
+		public void TemplateNameColumn_ReusesClockContrast_AndDropdownAnchorsBelowStack()
+		{
+			CycleRgb[] scenes = { SceneBlack, SceneWhite };
+			foreach (CycleRgb scene in scenes)
+			{
+				foreach (CycleRgb color in CapsuleColors())
+				{
+					CycleRgb effectiveCapsule = CycleCountdownHudPalette.EffectiveCapsule(color, scene);
+					CycleRgb templateNameBackground = CycleCountdownHudPalette.EffectiveCapsuleClock(color, effectiveCapsule);
+					float contrast = CycleCountdownHudPalette.ContrastRatio(
+						CycleCountdownHudPalette.CapsuleClockForeground(), templateNameBackground);
+					Assert.True(contrast >= 4.5f,
+						$"Template short-name contrast {contrast:0.00} below 4.5 for {color.ToHex()}.");
+				}
+			}
+
+			float stackHeight = CycleCountdownHudLayout.CapsuleStackHeight(5);
+			float stackBottom = 100f - stackHeight;
+			float dropdownHeight = CycleCountdownHudLayout.DropdownHeight(9, 1080f);
+			float below = CycleCountdownHudLayout.DropdownBelowY(stackBottom, dropdownHeight, 4f);
+			Assert.Equal(stackBottom - 4f - dropdownHeight, below, 3);
+			Assert.True(below < stackBottom);
+			float above = CycleCountdownHudLayout.DropdownAboveY(100f, dropdownHeight, 4f);
+			Assert.Equal(104f, above, 3);
+			Assert.Equal(310f, CycleCountdownHudLayout.DropdownWidth(1920f), 3);
+		}
+
 		private static List<CycleRgb> CapsuleColors()
 		{
 			var colors = new List<CycleRgb>

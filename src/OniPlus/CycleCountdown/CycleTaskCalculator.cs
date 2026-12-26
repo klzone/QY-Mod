@@ -226,6 +226,213 @@ namespace OniPlus.CycleCountdown
 			return board;
 		}
 
+		internal static string ShortTemplateName(string templateName)
+		{
+			string value = string.IsNullOrWhiteSpace(templateName) ? "模板" : templateName.Trim();
+			string[] suffixes = { "任务模板", "模板", "任务", "节奏" };
+			bool stripped;
+			do
+			{
+				stripped = false;
+				for (int i = 0; i < suffixes.Length; i++)
+				{
+					if (value.Length > suffixes[i].Length + 1 && value.EndsWith(suffixes[i], StringComparison.Ordinal))
+					{
+						value = value.Substring(0, value.Length - suffixes[i].Length).Trim();
+						stripped = true;
+						break;
+					}
+				}
+			} while (stripped);
+			if (value.Length == 0)
+				value = "模板";
+			return value.Length <= 4 ? value : value.Substring(0, 4);
+		}
+
+		internal static List<CycleTemplateBoard> BuildEnabledTemplateBoards(CycleTaskConfig config, int displayCycle)
+		{
+			var result = new List<CycleTemplateBoard>();
+			if (config == null || config.EnabledTemplateIds == null)
+				return result;
+			var seen = new HashSet<string>(StringComparer.Ordinal);
+			for (int i = 0; i < config.EnabledTemplateIds.Count; i++)
+			{
+				string templateId = config.EnabledTemplateIds[i];
+				if (string.IsNullOrEmpty(templateId) || !seen.Add(templateId))
+					continue;
+				CycleTemplate template = config.FindTemplate(templateId);
+				if (template == null)
+					continue;
+				List<CycleTaskItem> run = config.FindRun(templateId);
+				if (run == null)
+				{
+					run = new List<CycleTaskItem>();
+					for (int j = 0; j < template.Tasks.Count; j++)
+						run.Add(template.Tasks[j].ToTemplateTask());
+				}
+				result.Add(new CycleTemplateBoard
+				{
+					TemplateId = template.Id,
+					TemplateName = template.Name,
+					ShortName = ShortTemplateName(template.Name),
+					EnabledOrder = result.Count,
+					Board = BuildBoard(run, displayCycle)
+				});
+			}
+			return result;
+		}
+
+		internal static List<CycleHudRow> BuildHudRows(CycleTaskConfig config, int displayCycle, int maxVisibleRows = CycleCountdownHudLayout.CapsuleMaxVisibleRows)
+		{
+			var rows = new List<CycleHudRow>();
+			List<CycleTemplateBoard> boards = BuildEnabledTemplateBoards(config, displayCycle);
+			for (int i = 0; i < boards.Count; i++)
+			{
+				CycleTemplateBoard templateBoard = boards[i];
+				CycleTaskDisplay display = templateBoard.Board != null ? templateBoard.Board.NearestPending : null;
+				rows.Add(new CycleHudRow
+				{
+					TemplateId = templateBoard.TemplateId,
+					TemplateName = templateBoard.TemplateName,
+					ShortName = templateBoard.ShortName,
+					EnabledOrder = templateBoard.EnabledOrder,
+					Board = templateBoard.Board,
+					Display = display,
+					HasPending = display != null,
+					IsPlaceholder = display == null,
+					IsOverdue = display != null && display.IsOverdue,
+					Remaining = display != null ? display.Remaining : int.MaxValue
+				});
+			}
+			if (rows.Count == 0)
+			{
+				rows.Add(new CycleHudRow
+				{
+					ShortName = "—",
+					HasPending = false,
+					IsPlaceholder = true,
+					Remaining = int.MaxValue
+				});
+			}
+			rows.Sort(CompareHudRows);
+			int count = maxVisibleRows < 1 ? 1 : (maxVisibleRows > CycleCountdownHudLayout.CapsuleMaxVisibleRows ? CycleCountdownHudLayout.CapsuleMaxVisibleRows : maxVisibleRows);
+			if (rows.Count > count)
+				rows.RemoveRange(count, rows.Count - count);
+			for (int i = 0; i < rows.Count; i++)
+				rows[i].RowIndex = i;
+			return rows;
+		}
+
+		private static int CompareHudRows(CycleHudRow left, CycleHudRow right)
+		{
+			if (left.HasPending != right.HasPending)
+				return left.HasPending ? -1 : 1;
+			if (left.HasPending)
+			{
+				if (left.IsOverdue != right.IsOverdue)
+					return left.IsOverdue ? -1 : 1;
+				int byRemaining = left.Remaining.CompareTo(right.Remaining);
+				if (byRemaining != 0)
+					return byRemaining;
+			}
+			return left.EnabledOrder.CompareTo(right.EnabledOrder);
+		}
+
+		internal static string BuildHudRowTitle(CycleHudRow row, int enabledTemplateCount)
+		{
+			if (row == null || row.Display == null || row.Display.Task == null)
+				return "无待办";
+			string title = string.IsNullOrEmpty(row.Display.Task.Title) ? "无待办" : row.Display.Task.Title;
+			if (enabledTemplateCount > 1 && row.RowIndex == 0 && !string.IsNullOrEmpty(row.ShortName))
+				return row.ShortName + "·" + title;
+			return title;
+		}
+
+		internal static List<CycleTemplateTaskDisplay> CollectOverdueTemplateTasks(CycleTaskConfig config, int displayCycle)
+		{
+			var overdue = new List<CycleTemplateTaskDisplay>();
+			List<CycleTemplateBoard> boards = BuildEnabledTemplateBoards(config, displayCycle);
+			for (int i = 0; i < boards.Count; i++)
+			{
+				CycleTemplateBoard templateBoard = boards[i];
+				if (templateBoard.Board == null)
+					continue;
+				for (int j = 0; j < templateBoard.Board.Tasks.Count; j++)
+				{
+					CycleTaskDisplay display = templateBoard.Board.Tasks[j];
+					if (display == null || !display.IsPending || !display.IsOverdue)
+						continue;
+					overdue.Add(new CycleTemplateTaskDisplay
+					{
+						TemplateId = templateBoard.TemplateId,
+						TemplateName = templateBoard.TemplateName,
+						ShortName = templateBoard.ShortName,
+						EnabledOrder = templateBoard.EnabledOrder,
+						Display = display
+					});
+				}
+			}
+			overdue.Sort(CompareOverdueTemplateTasks);
+			return overdue;
+		}
+
+		private static int CompareOverdueTemplateTasks(CycleTemplateTaskDisplay left, CycleTemplateTaskDisplay right)
+		{
+			int byRemaining = left.Display.Remaining.CompareTo(right.Display.Remaining);
+			if (byRemaining != 0)
+				return byRemaining;
+			return left.EnabledOrder.CompareTo(right.EnabledOrder);
+		}
+
+		internal static CycleTaskBoard BuildEnabledSummaryBoard(CycleTaskConfig config, int displayCycle)
+		{
+			var summary = new CycleTaskBoard();
+			List<CycleTemplateBoard> boards = BuildEnabledTemplateBoards(config, displayCycle);
+			for (int i = 0; i < boards.Count; i++)
+			{
+				CycleTaskBoard board = boards[i].Board;
+				if (board == null)
+					continue;
+				for (int j = 0; j < board.Tasks.Count; j++)
+				{
+					CycleTaskDisplay display = board.Tasks[j];
+					if (display == null)
+						continue;
+					summary.Tasks.Add(display);
+					if (!display.IsPending)
+						continue;
+					summary.HasPending = true;
+					summary.PendingCount++;
+					if (display.IsOverdue)
+					{
+						summary.HasOverduePending = true;
+						summary.OverdueCount++;
+					}
+					if (summary.NearestPending == null || CompareDisplays(display, summary.NearestPending) < 0)
+						summary.NearestPending = display;
+				}
+			}
+			summary.HeaderColor = summary.NearestPending != null ? summary.NearestPending.Color : NeutralColor;
+			return summary;
+		}
+
+		private static int CompareDisplays(CycleTaskDisplay left, CycleTaskDisplay right)
+		{
+			if (left.IsOverdue != right.IsOverdue)
+				return left.IsOverdue ? -1 : 1;
+			return left.Remaining.CompareTo(right.Remaining);
+		}
+
+		internal static string BuildDropdownTaskTitle(CycleTemplateTaskDisplay item, int enabledTemplateCount)
+		{
+			if (item == null || item.Display == null || item.Display.Task == null)
+				return "无待办";
+			string title = item.Display.Task.Title ?? string.Empty;
+			if (enabledTemplateCount > 1 && !string.IsNullOrEmpty(item.ShortName))
+				return "[" + item.ShortName + "] " + title;
+			return title;
+		}
+
 		internal static string BuildCapsuleText(CycleTaskConfig config, CycleTaskBoard board)
 		{
 			if (board == null || board.NearestPending == null)

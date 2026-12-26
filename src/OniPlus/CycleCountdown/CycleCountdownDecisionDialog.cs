@@ -74,8 +74,8 @@ namespace OniPlus.CycleCountdown
 				GameScreenManager manager = GameScreenManager.Instance;
 				if (manager == null || manager.ssOverlayCanvas == null)
 					return false;
-				CycleTaskBoard board = hud.RefreshBoardNow();
-				List<CycleTaskDisplay> overdue = CollectOverdue(board);
+				hud.RefreshBoardNow();
+				List<CycleTemplateTaskDisplay> overdue = CollectOverdue(store.Config, hud.CurrentDisplayCycle);
 				if (overdue.Count == 0)
 					return false;
 
@@ -134,18 +134,9 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
-		private static List<CycleTaskDisplay> CollectOverdue(CycleTaskBoard board)
+		private static List<CycleTemplateTaskDisplay> CollectOverdue(CycleTaskConfig config, int displayCycle)
 		{
-			var overdue = new List<CycleTaskDisplay>();
-			if (board == null || board.Tasks == null)
-				return overdue;
-			for (int i = 0; i < board.Tasks.Count; i++)
-			{
-				CycleTaskDisplay display = board.Tasks[i];
-				if (display != null && display.IsPending && display.IsOverdue)
-					overdue.Add(display);
-			}
-			return overdue;
+			return CycleTaskCalculator.CollectOverdueTemplateTasks(config, displayCycle);
 		}
 
 		private void BuildChrome()
@@ -182,7 +173,7 @@ namespace OniPlus.CycleCountdown
 				UiComponents.Layout(footerLabel.gameObject, flexibleWidth: 1f, minHeight: 16f, preferredHeight: 16f, flexibleHeight: 0f);
 		}
 
-		private void RebuildRows(List<CycleTaskDisplay> overdue)
+		private void RebuildRows(List<CycleTemplateTaskDisplay> overdue)
 		{
 			if (listContent == null)
 				return;
@@ -210,11 +201,12 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
-		private void BuildRow(CycleTaskDisplay display)
+		private void BuildRow(CycleTemplateTaskDisplay item)
 		{
+			CycleTaskDisplay display = item.Display;
 			CycleTaskItem task = display.Task;
 			CycleCategory category = store.Config.FindCategory(task.CategoryId);
-			RectTransform row = UiComponents.CreateRect(listContent, "OverdueRow_" + task.Id);
+			RectTransform row = UiComponents.CreateRect(listContent, "OverdueRow_" + item.TemplateId + "_" + task.Id);
 			UiComponents.Layout(row.gameObject, flexibleWidth: 1f, minHeight: RowHeight, preferredHeight: RowHeight, flexibleHeight: 0f);
 			Image rowBackground = row.gameObject.AddComponent<Image>();
 			rowBackground.sprite = PUITuning.Images.BoxBorder;
@@ -250,7 +242,7 @@ namespace OniPlus.CycleCountdown
 			UiComponents.Stretch(badgeLabel.rectTransform, 4f, 0f, 4f, 0f);
 				UiComponents.Layout(badge.gameObject, minWidth: 60f, preferredWidth: 66f, flexibleWidth: 0f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
 
-			TextMeshProUGUI title = UiComponents.CreateLabel(titleRow, "Title", task.Title, PUITuning.Fonts.TextLightStyle,
+			TextMeshProUGUI title = UiComponents.CreateLabel(titleRow, "Title", "[" + item.TemplateName + "] " + task.Title, PUITuning.Fonts.TextLightStyle,
 					TextAlignmentOptions.MidlineLeft, 14, Color.white);
 			title.fontStyle = FontStyles.Bold;
 				UiComponents.Layout(title.gameObject, flexibleWidth: 1f, minWidth: 80f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
@@ -260,6 +252,7 @@ namespace OniPlus.CycleCountdown
 				UiComponents.Layout(targetLabel.gameObject, minWidth: 84f, preferredWidth: 92f, flexibleWidth: 0f, minHeight: 22f, preferredHeight: 22f, flexibleHeight: 0f);
 
 			string detail = "已到期 · 超出 " + Math.Abs(display.Remaining) + " 周期";
+			detail += " · 模板：" + item.TemplateName;
 			if (task.SnoozeCount > 0)
 				detail += " · 已延迟 " + task.SnoozeCount + " 次";
 			if (!string.IsNullOrEmpty(task.Note))
@@ -267,7 +260,8 @@ namespace OniPlus.CycleCountdown
 			TextMeshProUGUI detailLabel = UiComponents.CreateLabel(body, "Detail", detail, PUITuning.Fonts.TextLightStyle,
 					TextAlignmentOptions.MidlineLeft, 12, HintColor);
 				UiComponents.Layout(detailLabel.gameObject, flexibleWidth: 1f, minHeight: 18f, preferredHeight: 18f, flexibleHeight: 0f);
-			UiComponents.AddTooltip(row.gameObject, string.IsNullOrEmpty(task.Note) ? task.Title : task.Title + "\n" + task.Note);
+			string fullTitle = "[" + item.TemplateName + "] " + task.Title;
+			UiComponents.AddTooltip(row.gameObject, string.IsNullOrEmpty(task.Note) ? fullTitle : fullTitle + "\n" + task.Note);
 
 			RectTransform buttons = UiComponents.CreateRect(row, "Buttons");
 			UiComponents.Layout(buttons.gameObject, minWidth: ButtonsWidth, preferredWidth: ButtonsWidth, flexibleWidth: 0f,
@@ -275,20 +269,21 @@ namespace OniPlus.CycleCountdown
 				UiComponents.AddHorizontal(buttons.gameObject, new RectOffset(), 4f, UiComponents.AlignMiddleRight, false, false, true, true);
 
 			string taskId = task.Id;
-			Button complete = UiComponents.CreateButton(buttons, "Complete", "完成", "标记为已完成", () => HandleDecision(taskId, DecisionAction.Complete),
+			string templateId = item.TemplateId;
+			Button complete = UiComponents.CreateButton(buttons, "Complete", "完成", "标记为已完成", () => HandleDecision(templateId, taskId, DecisionAction.Complete),
 					false, true, TextAlignmentOptions.Midline, 12, 4f);
 				UiComponents.Layout(complete.gameObject, minWidth: 50f, preferredWidth: 54f, flexibleWidth: 0f, minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
 
-			Button skip = UiComponents.CreateButton(buttons, "Skip", "跳过", "标记为已跳过", () => HandleDecision(taskId, DecisionAction.Skip),
+			Button skip = UiComponents.CreateButton(buttons, "Skip", "跳过", "标记为已跳过", () => HandleDecision(templateId, taskId, DecisionAction.Skip),
 					true, false, TextAlignmentOptions.Midline, 12, 4f);
 				UiComponents.Layout(skip.gameObject, minWidth: 50f, preferredWidth: 54f, flexibleWidth: 0f, minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
 
-			Button snooze = UiComponents.CreateButton(buttons, "Snooze", "延迟 5 周期", "按当前显示周期 + 5 重新倒计时", () => HandleDecision(taskId, DecisionAction.Snooze),
+			Button snooze = UiComponents.CreateButton(buttons, "Snooze", "延迟 5 周期", "按当前显示周期 + 5 重新倒计时", () => HandleDecision(templateId, taskId, DecisionAction.Snooze),
 					false, false, TextAlignmentOptions.Midline, 12, 4f);
 				UiComponents.Layout(snooze.gameObject, minWidth: 88f, preferredWidth: 94f, flexibleWidth: 0f, minHeight: 28f, preferredHeight: 28f, flexibleHeight: 0f);
 		}
 
-		private void HandleDecision(string taskId, DecisionAction action)
+		private void HandleDecision(string templateId, string taskId, DecisionAction action)
 		{
 			if (cleanedUp || store == null || hud == null)
 				return;
@@ -296,13 +291,13 @@ namespace OniPlus.CycleCountdown
 			switch (action)
 			{
 				case DecisionAction.Complete:
-					ok = store.MarkCompleted(taskId);
+					ok = store.MarkCompleted(templateId, taskId);
 					break;
 				case DecisionAction.Skip:
-					ok = store.MarkSkipped(taskId);
+					ok = store.MarkSkipped(templateId, taskId);
 					break;
 				default:
-					ok = store.SnoozeTask(taskId, hud.CurrentDisplayCycle);
+					ok = store.SnoozeTask(templateId, taskId, hud.CurrentDisplayCycle);
 					break;
 			}
 			if (!ok)
@@ -313,7 +308,7 @@ namespace OniPlus.CycleCountdown
 			}
 			lastError = string.Empty;
 			CycleTaskBoard latest = hud.HandleDecisionAction();
-			List<CycleTaskDisplay> overdue = CollectOverdue(latest);
+			List<CycleTemplateTaskDisplay> overdue = CollectOverdue(store.Config, hud.CurrentDisplayCycle);
 			if (overdue.Count == 0)
 			{
 				CloseScreen();

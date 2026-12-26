@@ -41,6 +41,7 @@ namespace OniPlus.CycleCountdown
 
 		// View references populated by CycleCountdownSettingsScreen.Views.cs.
 		private RectTransform rootRect;
+		private RectTransform templateChipsContainer;
 		private RectTransform listContent;
 		private ScrollRect listScroll;
 		private GameObject templateNameInput;
@@ -229,6 +230,7 @@ namespace OniPlus.CycleCountdown
 			if (Instance == this)
 				Instance = null;
 			rootRect = null;
+			templateChipsContainer = null;
 			listContent = null;
 			listScroll = null;
 			templateNameInput = null;
@@ -487,10 +489,13 @@ namespace OniPlus.CycleCountdown
 		{
 			if (store == null || store.Config == null || string.IsNullOrEmpty(taskId))
 				return null;
-			for (int i = 0; i < store.Config.ActiveTasks.Count; i++)
+			List<CycleTaskItem> tasks = store.Config.ActiveTasks;
+			if (tasks == null)
+				return null;
+			for (int i = 0; i < tasks.Count; i++)
 			{
-				if (string.Equals(store.Config.ActiveTasks[i].Id, taskId, StringComparison.Ordinal))
-					return store.Config.ActiveTasks[i];
+				if (string.Equals(tasks[i].Id, taskId, StringComparison.Ordinal))
+					return tasks[i];
 			}
 			return null;
 		}
@@ -547,7 +552,7 @@ namespace OniPlus.CycleCountdown
 			editingTaskId = string.Empty;
 			ClearFormInputs();
 			formCategoryId = ResolveDefaultCategoryId();
-			ApplySuccess("已切换并载入模板「" + next.Name + "」。");
+			ApplySuccess("已切换编辑模板「" + next.Name + "」（顶部启用集合不变）。");
 		}
 
 		private void SaveCurrentToTemplate()
@@ -572,7 +577,7 @@ namespace OniPlus.CycleCountdown
 			}
 			SetInputText(templateNameInput, string.Empty);
 			CycleTemplate active = store.Config.ActiveTemplate;
-			ApplySuccess("已另存并切换到新模板「" + (active != null ? active.Name : string.Empty) + "」。");
+			ApplySuccess("已另存为新模板「" + (active != null ? active.Name : string.Empty) + "」，已加入顶部启用并选中编辑。");
 		}
 
 		private void CreateBlankTemplate()
@@ -588,7 +593,7 @@ namespace OniPlus.CycleCountdown
 			ClearFormInputs();
 			formCategoryId = ResolveDefaultCategoryId();
 			CycleTemplate active = store.Config.ActiveTemplate;
-			ApplySuccess("已新建空白模板「" + (active != null ? active.Name : string.Empty) + "」。");
+			ApplySuccess("已新建空白模板「" + (active != null ? active.Name : string.Empty) + "」，已加入顶部启用并选中编辑。");
 		}
 
 		private void DeleteActiveTemplate()
@@ -604,19 +609,52 @@ namespace OniPlus.CycleCountdown
 			ClearFormInputs();
 			formCategoryId = ResolveDefaultCategoryId();
 			CycleTemplate fallback = store.Config.ActiveTemplate;
-			ApplySuccess("已删除模板「" + name + "」，当前切换到「" + (fallback != null ? fallback.Name : string.Empty) + "」。");
+			ApplySuccess("已删除模板「" + name + "」并移出顶部启用，当前编辑切换到「" + (fallback != null ? fallback.Name : string.Empty) + "」。");
 		}
 
-		private void ResetProgress()
+		private void ToggleTemplateEnabled(string templateId)
 		{
-			if (!store.ResetAllProgress())
+			CycleTemplate template = store.Config.FindTemplate(templateId);
+			if (template == null)
 			{
-				ShowError(StoreErrorOr("重置进度失败。"));
+				ShowError("模板不存在或已被删除。");
+				return;
+			}
+			bool nextEnabled = !store.IsTemplateEnabled(templateId);
+			if (!store.SetTemplateEnabled(templateId, nextEnabled))
+			{
+				ShowError(StoreErrorOr(nextEnabled ? "启用模板失败。" : "停用模板失败。"));
+				return;
+			}
+			ApplySuccess(nextEnabled
+				? "已启用模板「" + template.Name + "」并在顶部 HUD 显示（编辑选择不变）。"
+				: "已停用模板「" + template.Name + "」（编辑选择与任务进度保留）。");
+		}
+
+		private void ResetCurrentTemplateProgress()
+		{
+			CycleTemplate active = store.Config.ActiveTemplate;
+			string name = active != null ? active.Name : string.Empty;
+			if (!store.ResetCurrentTemplateProgress())
+			{
+				ShowError(StoreErrorOr("重置当前模板进度失败。"));
 				return;
 			}
 			editingTaskId = string.Empty;
 			ClearFormInputs();
-			ApplySuccess("已将全部任务重置为待办（完成/跳过状态与延迟已清除）。");
+			ApplySuccess("已重置当前编辑模板「" + name + "」进度（保留任务清单与临时任务，清除完成/跳过状态与延迟）。");
+		}
+
+		private void ResetAllEnabledProgress()
+		{
+			if (!store.ResetAllEnabledProgress())
+			{
+				ShowError(StoreErrorOr("重置全部已启用模板进度失败。"));
+				return;
+			}
+			editingTaskId = string.Empty;
+			ClearFormInputs();
+			ApplySuccess("已重置全部已启用模板进度（保留任务清单与临时任务，清除完成/跳过状态与延迟）。");
 		}
 
 		// ---- Task row actions ----

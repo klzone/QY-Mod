@@ -10,6 +10,22 @@ namespace OniPlus.CycleCountdown
 {
 	internal sealed partial class CycleCountdownHud
 	{
+		private sealed class HudRowView
+		{
+			internal RectTransform Row;
+			internal Image Background;
+			internal Outline Outline;
+			internal Image LeftColumnImage;
+			internal TextMeshProUGUI LeftColumnLabel;
+			internal Image BadgeImage;
+			internal TextMeshProUGUI BadgeLabel;
+			internal TextMeshProUGUI TitleLabel;
+		}
+
+		private readonly List<HudRowView> hudRows = new List<HudRowView>(CycleCountdownHudLayout.CapsuleMaxVisibleRows);
+		private readonly List<CycleHudRow> hudRowData = new List<CycleHudRow>();
+		private readonly List<CycleTemplateBoard> enabledBoards = new List<CycleTemplateBoard>();
+
 		private void BuildCapsule()
 		{
 			capsuleRect = UiComponents.CreateRect(canvasRect, "CycleCountdownCapsule");
@@ -20,74 +36,107 @@ namespace OniPlus.CycleCountdown
 			capsuleImage = capsuleRect.gameObject.AddComponent<Image>();
 			capsuleImage.sprite = PUITuning.Images.BoxBorder;
 			capsuleImage.type = Image.Type.Sliced;
+			capsuleImage.color = new Color(0f, 0f, 0f, 0.001f);
 			capsuleImage.raycastTarget = true;
 			CycleCountdownCapsulePointer pointer = capsuleRect.gameObject.AddComponent<CycleCountdownCapsulePointer>();
 			pointer.Bind(this);
-			capsuleOutline = capsuleRect.gameObject.AddComponent<Outline>();
-			capsuleOutline.effectColor = CycleCountdownUiSupport.ToColor(
+
+			hudRows.Clear();
+			for (int i = 0; i < CycleCountdownHudLayout.CapsuleMaxVisibleRows; i++)
+			{
+				HudRowView view = BuildCapsuleRow(i);
+				view.Row.gameObject.SetActive(i == 0);
+				hudRows.Add(view);
+			}
+		}
+
+		private HudRowView BuildCapsuleRow(int index)
+		{
+			var view = new HudRowView();
+			RectTransform row = UiComponents.CreateRect(capsuleRect, "CapsuleRow" + index);
+			row.anchorMin = new Vector2(0f, 1f);
+			row.anchorMax = new Vector2(0f, 1f);
+			row.pivot = new Vector2(0f, 1f);
+			row.anchoredPosition = new Vector2(0f, -CycleCountdownHudLayout.CapsuleRowTopOffset(index));
+			row.sizeDelta = new Vector2(CycleCountdownHudLayout.CapsuleMaxWidth, CycleCountdownHudLayout.CapsuleHeight);
+			view.Row = row;
+
+			view.Background = row.gameObject.AddComponent<Image>();
+			view.Background.sprite = PUITuning.Images.BoxBorder;
+			view.Background.type = Image.Type.Sliced;
+			view.Background.color = CycleCountdownUiSupport.ToColor(
+				CycleCountdownHudPalette.CapsuleBackground(null, 0.0), CycleCountdownHudPalette.CapsuleBackgroundAlpha);
+			view.Background.raycastTarget = true;
+			CycleCountdownCapsulePointer rowPointer = row.gameObject.AddComponent<CycleCountdownCapsulePointer>();
+			rowPointer.Bind(this);
+			view.Outline = row.gameObject.AddComponent<Outline>();
+			view.Outline.effectColor = CycleCountdownUiSupport.ToColor(
 				CycleCountdownHudPalette.CapsuleOutline(CycleTaskCalculator.NeutralColor, false, 0f),
 				CycleCountdownHudPalette.CapsuleOutlineAlpha);
-			capsuleOutline.effectDistance = new Vector2(1f, -1f);
-			capsuleOutline.useGraphicAlpha = true;
+			view.Outline.effectDistance = new Vector2(1f, -1f);
+			view.Outline.useGraphicAlpha = true;
 
-			RectTransform clock = UiComponents.CreateRect(capsuleRect, "Clock");
-			clock.anchorMin = new Vector2(0f, 0f);
-			clock.anchorMax = new Vector2(0f, 1f);
-			clock.pivot = new Vector2(0f, 0.5f);
-			clock.anchoredPosition = new Vector2(CycleCountdownHudLayout.CapsuleClockLeftOffset(), 0f);
-			CycleHudSize clockSize = CycleCountdownHudLayout.CapsuleClockSize();
-			clock.sizeDelta = new Vector2(clockSize.Width, clockSize.Height - CycleCountdownHudLayout.CapsuleHeight);
-			capsuleClockImage = clock.gameObject.AddComponent<Image>();
-			capsuleClockImage.sprite = PUITuning.Images.BoxBorder;
-			capsuleClockImage.type = Image.Type.Sliced;
-			capsuleClockImage.color = CycleCountdownUiSupport.ToColor(
+			RectTransform leftColumn = UiComponents.CreateRect(row, index == 0 ? "Clock" : "TemplateShortName");
+			leftColumn.anchorMin = new Vector2(0f, 0f);
+			leftColumn.anchorMax = new Vector2(0f, 1f);
+			leftColumn.pivot = new Vector2(0f, 0.5f);
+			leftColumn.anchoredPosition = new Vector2(CycleCountdownHudLayout.CapsuleClockLeftOffset(), 0f);
+			CycleHudSize leftSize = CycleCountdownHudLayout.CapsuleClockSize();
+			leftColumn.sizeDelta = new Vector2(leftSize.Width, leftSize.Height - CycleCountdownHudLayout.CapsuleHeight);
+			view.LeftColumnImage = leftColumn.gameObject.AddComponent<Image>();
+			view.LeftColumnImage.sprite = PUITuning.Images.BoxBorder;
+			view.LeftColumnImage.type = Image.Type.Sliced;
+			view.LeftColumnImage.color = CycleCountdownUiSupport.ToColor(
 				CycleCountdownHudPalette.CapsuleClockBackground(CycleTaskCalculator.NeutralColor),
 				CycleCountdownHudPalette.CapsuleClockBackgroundAlpha);
-			capsuleClockImage.raycastTarget = false;
-			capsuleClockLabel = UiComponents.CreateText(clock, "Label", "00:00", PUITuning.Fonts.TextLightStyle,
-				TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis,
-				CycleCountdownHudLayout.CapsuleClockFontSize,
+			view.LeftColumnImage.raycastTarget = false;
+			view.LeftColumnLabel = UiComponents.CreateText(leftColumn, "Label", index == 0 ? "00:00" : "模板",
+				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis,
+				index == 0 ? CycleCountdownHudLayout.CapsuleClockFontSize : CycleCountdownHudLayout.CapsuleTemplateNameFontSize,
 				CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.CapsuleClockForeground(), 1f));
-			capsuleClockLabel.fontStyle = FontStyles.Bold;
-			capsuleClockLabel.margin = Vector4.zero;
-			capsuleClockLabel.raycastTarget = false;
-			UiComponents.Stretch(capsuleClockLabel.rectTransform,
+			view.LeftColumnLabel.fontStyle = FontStyles.Bold;
+			view.LeftColumnLabel.margin = Vector4.zero;
+			view.LeftColumnLabel.raycastTarget = false;
+			UiComponents.Stretch(view.LeftColumnLabel.rectTransform,
 				CycleCountdownHudLayout.CapsuleClockTextInsetX, 0f,
 				CycleCountdownHudLayout.CapsuleClockTextInsetX, 0f);
 
-			RectTransform badge = UiComponents.CreateRect(capsuleRect, "CountdownBadge");
+			RectTransform badge = UiComponents.CreateRect(row, "CountdownBadge");
 			badge.anchorMin = new Vector2(0f, 0f);
 			badge.anchorMax = new Vector2(0f, 1f);
 			badge.pivot = new Vector2(0f, 0.5f);
 			badge.anchoredPosition = new Vector2(CycleCountdownHudLayout.CapsuleBadgeLeftOffset(), 0f);
 			CycleHudSize badgeSize = CycleCountdownHudLayout.CapsuleBadgeSize();
 			badge.sizeDelta = new Vector2(badgeSize.Width, badgeSize.Height - CycleCountdownHudLayout.CapsuleHeight);
-			capsuleCountdownBadgeImage = badge.gameObject.AddComponent<Image>();
-			capsuleCountdownBadgeImage.sprite = PUITuning.Images.BoxBorder;
-			capsuleCountdownBadgeImage.type = Image.Type.Sliced;
-			capsuleCountdownBadgeImage.color = CycleCountdownUiSupport.ToColor(
+			view.BadgeImage = badge.gameObject.AddComponent<Image>();
+			view.BadgeImage.sprite = PUITuning.Images.BoxBorder;
+			view.BadgeImage.type = Image.Type.Sliced;
+			view.BadgeImage.color = CycleCountdownUiSupport.ToColor(
 				CycleCountdownHudPalette.CapsuleBadgeBackground(CycleTaskCalculator.NeutralColor, false, 0f),
 				CycleCountdownHudPalette.CapsuleBadgeBackgroundAlpha);
-			capsuleCountdownBadgeImage.raycastTarget = false;
-			capsuleCountdownLabel = UiComponents.CreateText(badge, "Label", "空闲", PUITuning.Fonts.TextLightStyle,
+			view.BadgeImage.raycastTarget = false;
+			view.BadgeLabel = UiComponents.CreateText(badge, "Label", "空闲", PUITuning.Fonts.TextLightStyle,
 				TextAlignmentOptions.Midline, false, TextOverflowModes.Ellipsis,
 				CycleCountdownHudLayout.CapsuleCountdownFontSize, Color.white);
-			capsuleCountdownLabel.fontStyle = FontStyles.Bold;
-			capsuleCountdownLabel.margin = Vector4.zero;
-			UiComponents.Stretch(capsuleCountdownLabel.rectTransform,
+			view.BadgeLabel.fontStyle = FontStyles.Bold;
+			view.BadgeLabel.margin = Vector4.zero;
+			view.BadgeLabel.raycastTarget = false;
+			UiComponents.Stretch(view.BadgeLabel.rectTransform,
 				CycleCountdownHudLayout.CapsuleBadgeTextInsetX, 0f,
 				CycleCountdownHudLayout.CapsuleBadgeTextInsetX, 0f);
 
-			capsuleTitleLabel = UiComponents.CreateLabel(capsuleRect, "TaskTitle", "无待办", PUITuning.Fonts.TextLightStyle,
+			view.TitleLabel = UiComponents.CreateLabel(row, "TaskTitle", "无待办", PUITuning.Fonts.TextLightStyle,
 				TextAlignmentOptions.MidlineLeft, CycleCountdownHudLayout.CapsuleTitleFontSize,
 				CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.CapsuleTitleForeground(), 1f));
-			capsuleTitleLabel.fontStyle = FontStyles.Bold;
-			capsuleTitleLabel.margin = Vector4.zero;
-			UiComponents.Stretch(capsuleTitleLabel.rectTransform,
+			view.TitleLabel.fontStyle = FontStyles.Bold;
+			view.TitleLabel.margin = Vector4.zero;
+			view.TitleLabel.raycastTarget = false;
+			UiComponents.Stretch(view.TitleLabel.rectTransform,
 				CycleCountdownHudLayout.CapsuleTitleLeftOffset(),
 				CycleCountdownHudLayout.CapsuleTitleVerticalInset,
 				CycleCountdownHudLayout.CapsuleInnerPadding,
 				CycleCountdownHudLayout.CapsuleTitleVerticalInset);
+			return view;
 		}
 
 		private void EnsureDropdownRoot()
@@ -170,15 +219,17 @@ namespace OniPlus.CycleCountdown
 			if (dropdownContent == null || store == null || board == null)
 				return;
 			CycleCountdownUiSupport.DestroyChildren(dropdownContent);
-			CycleTemplate template = store.Config.ActiveTemplate;
-			string templateName = template != null ? template.Name : "未命名模板";
-			dropdownHeader.text = "当前模板：" + templateName + " · 待办 " + board.PendingCount
-				+ (board.OverdueCount > 0 ? " · 到期 " + board.OverdueCount : string.Empty);
+			int enabledCount = enabledBoards.Count;
+			string enabledSuffix = enabledCount > CycleCountdownHudLayout.CapsuleMaxVisibleRows
+				? "（顶部显示前 " + CycleCountdownHudLayout.CapsuleMaxVisibleRows + " 个）" : string.Empty;
+			dropdownHeader.text = (enabledCount == 0 ? "未启用模板" : "已启用 " + enabledCount + " 个模板" + enabledSuffix)
+				+ " · 待办 " + board.PendingCount + (board.OverdueCount > 0 ? " · 到期 " + board.OverdueCount : string.Empty);
 
 			int rowCount = 0;
-			if (board.Tasks.Count == 0)
+			if (enabledCount == 0)
 			{
-				TextMeshProUGUI empty = UiComponents.CreateLabel(dropdownContent, "EmptyHint", "当前模板暂无任务，左键点击胶囊打开设定添加。",
+				TextMeshProUGUI empty = UiComponents.CreateLabel(dropdownContent, "EmptyHint",
+					"当前没有启用的模板，左键点击顶部区域打开设定勾选启用。",
 					PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Center,
 					CycleCountdownHudLayout.DropdownEmptyHintFontSize,
 					CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.DropdownFooterForeground(), 1f));
@@ -190,13 +241,39 @@ namespace OniPlus.CycleCountdown
 			}
 			else
 			{
-				for (int i = 0; i < board.Tasks.Count; i++)
+				for (int i = 0; i < enabledBoards.Count; i++)
 				{
-					CycleTaskDisplay display = board.Tasks[i];
-					if (display == null || display.Task == null)
+					CycleTemplateBoard templateBoard = enabledBoards[i];
+					if (templateBoard.Board == null)
 						continue;
-					BuildDropdownRow(display);
-					rowCount++;
+					for (int j = 0; j < templateBoard.Board.Tasks.Count; j++)
+					{
+						CycleTaskDisplay display = templateBoard.Board.Tasks[j];
+						if (display == null || display.Task == null)
+							continue;
+						BuildDropdownRow(new CycleTemplateTaskDisplay
+						{
+							TemplateId = templateBoard.TemplateId,
+							TemplateName = templateBoard.TemplateName,
+							ShortName = templateBoard.ShortName,
+							EnabledOrder = templateBoard.EnabledOrder,
+							Display = display
+						}, enabledCount);
+						rowCount++;
+					}
+				}
+				if (rowCount == 0)
+				{
+					TextMeshProUGUI empty = UiComponents.CreateLabel(dropdownContent, "EmptyHint",
+						"已启用模板暂无任务，左键点击顶部区域打开设定添加。",
+						PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.Center,
+						CycleCountdownHudLayout.DropdownEmptyHintFontSize,
+						CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.DropdownFooterForeground(), 1f));
+					empty.margin = Vector4.zero;
+					UiComponents.Layout(empty.gameObject, flexibleWidth: 1f,
+						minHeight: CycleCountdownHudLayout.DropdownEmptyHintHeight,
+						preferredHeight: CycleCountdownHudLayout.DropdownEmptyHintHeight, flexibleHeight: 0f);
+					rowCount = 1;
 				}
 			}
 
@@ -208,8 +285,9 @@ namespace OniPlus.CycleCountdown
 				dropdownRoot.sizeDelta = new Vector2(dropdownWidth, dropdownHeight);
 		}
 
-		private void BuildDropdownRow(CycleTaskDisplay display)
+		private void BuildDropdownRow(CycleTemplateTaskDisplay item, int enabledTemplateCount)
 		{
+			CycleTaskDisplay display = item.Display;
 			CycleTaskItem task = display.Task;
 			CycleCategory category = store.Config.FindCategory(task.CategoryId);
 			float now = Time.unscaledTime;
@@ -285,8 +363,10 @@ namespace OniPlus.CycleCountdown
 				CycleCountdownHudLayout.DropdownTextBlockSpacing,
 				UiComponents.AlignMiddleLeft, true, false, true, true);
 
-			TextMeshProUGUI title = UiComponents.CreateLabel(textBlock, "Title", task.Title, PUITuning.Fonts.TextLightStyle,
-				TextAlignmentOptions.MidlineLeft, CycleCountdownHudLayout.DropdownTitleFontSize,
+			TextMeshProUGUI title = UiComponents.CreateLabel(textBlock, "Title",
+				CycleTaskCalculator.BuildDropdownTaskTitle(item, enabledTemplateCount),
+				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft,
+				CycleCountdownHudLayout.DropdownTitleFontSize,
 				CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.RowTitleForeground(), 1f));
 			title.fontStyle = nearest ? FontStyles.Bold : FontStyles.Normal;
 			title.margin = Vector4.zero;
@@ -294,7 +374,8 @@ namespace OniPlus.CycleCountdown
 				minHeight: CycleCountdownHudLayout.DropdownTitleHeight,
 				preferredHeight: CycleCountdownHudLayout.DropdownTitleHeight, flexibleHeight: 0f);
 
-			TextMeshProUGUI meta = UiComponents.CreateLabel(textBlock, "Meta", BuildDropdownMeta(display, category),
+			TextMeshProUGUI meta = UiComponents.CreateLabel(textBlock, "Meta",
+				BuildDropdownMeta(item, display, category, enabledTemplateCount),
 				PUITuning.Fonts.TextLightStyle, TextAlignmentOptions.MidlineLeft,
 				CycleCountdownHudLayout.DropdownMetaFontSize,
 				CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.RowMetaForeground(display, now), 1f));
@@ -303,7 +384,8 @@ namespace OniPlus.CycleCountdown
 				minHeight: CycleCountdownHudLayout.DropdownMetaHeight,
 				preferredHeight: CycleCountdownHudLayout.DropdownMetaHeight, flexibleHeight: 0f);
 
-			string tip = string.IsNullOrEmpty(task.Note) ? task.Title : task.Title + "\n" + task.Note;
+			string taskTitle = enabledTemplateCount > 1 ? "[" + item.TemplateName + "] " + task.Title : task.Title;
+			string tip = string.IsNullOrEmpty(task.Note) ? taskTitle : taskTitle + "\n" + task.Note;
 			UiComponents.AddTooltip(row.gameObject, tip);
 		}
 
@@ -316,10 +398,14 @@ namespace OniPlus.CycleCountdown
 			return display.IsNearestPending ? "当前待办" : "待办";
 		}
 
-		private static string BuildDropdownMeta(CycleTaskDisplay display, CycleCategory category)
+		private static string BuildDropdownMeta(CycleTemplateTaskDisplay item, CycleTaskDisplay display,
+			CycleCategory category, int enabledTemplateCount)
 		{
 			string categoryLabel = category != null && !string.IsNullOrEmpty(category.ShortLabel) ? category.ShortLabel : "未分类";
-			return categoryLabel + " · " + BuildRowStatus(display);
+			string meta = categoryLabel + " · " + BuildRowStatus(display);
+			if (enabledTemplateCount > 1 && !string.IsNullOrEmpty(item.ShortName))
+				meta = item.ShortName + " · " + meta;
+			return meta;
 		}
 	}
 }

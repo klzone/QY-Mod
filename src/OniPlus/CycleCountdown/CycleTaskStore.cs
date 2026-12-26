@@ -71,7 +71,7 @@ namespace OniPlus.CycleCountdown
 	internal sealed class CycleTaskStore
 	{
 		internal const string ConfigFileName = "cycle-tasks.json";
-		internal const int CurrentSchemaVersion = 1;
+		internal const int CurrentSchemaVersion = 2;
 		private static readonly object SaveSyncRoot = new object();
 
 		private readonly string filePath;
@@ -195,7 +195,8 @@ namespace OniPlus.CycleCountdown
 				return false;
 			}
 			JToken schemaToken = root["schema_version"];
-			if (schemaToken == null || schemaToken.Type != JTokenType.Integer || schemaToken.Value<int>() != CurrentSchemaVersion)
+			int schemaVersion = schemaToken != null && schemaToken.Type == JTokenType.Integer ? schemaToken.Value<int>() : -1;
+			if (schemaVersion != 1 && schemaVersion != CurrentSchemaVersion)
 			{
 				warning = "cycle-tasks.json schema_version is missing or unsupported";
 				return false;
@@ -299,22 +300,86 @@ namespace OniPlus.CycleCountdown
 			}
 			result.ActiveTemplateId = activeTemplateId;
 
-			var activeIds = new HashSet<string>(StringComparer.Ordinal);
-			if (activeTasksToken == null && activeTemplate.Tasks.Count > 0)
+			// v2 parallel templates. v1 files migrate active_template_id into a
+			// single enabled template and active_tasks into that template's run.
+			var enabledIds = new HashSet<string>(StringComparer.Ordinal);
+			JArray enabledToken = root["enabled_template_ids"] as JArray;
+			if (enabledToken != null)
 			{
-				// Legacy files without active_tasks fall back to the template definitions.
-				// An explicitly persisted empty array stays empty (user removed every task).
-				for (int i = 0; i < activeTemplate.Tasks.Count; i++)
-					result.ActiveTasks.Add(ResetRuntimeTask(activeTemplate.Tasks[i]));
-			}
-			else if (activeTasksToken != null)
-			{
-				foreach (JToken taskToken in activeTasksToken)
+				foreach (JToken token in enabledToken)
 				{
-					CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, activeIds, true, true, ref taskOrderFloor);
-					if (task != null)
-						result.ActiveTasks.Add(task);
+					if (token == null || token.Type != JTokenType.String)
+						continue;
+					string id = (token.Value<string>() ?? string.Empty).Trim();
+					if (id.Length > 0 && templateIds.Contains(id) && enabledIds.Add(id))
+						result.EnabledTemplateIds.Add(id);
 				}
+			}
+			else if (activeTemplateId.Length > 0 && enabledIds.Add(activeTemplateId))
+			{
+				result.EnabledTemplateIds.Add(activeTemplateId);
+			}
+
+			JObject runsToken = root["template_runs"] as JObject;
+			if (runsToken != null)
+			{
+				foreach (JProperty property in runsToken.Properties())
+				{
+					string runTemplateId = (property.Name ?? string.Empty).Trim();
+					if (runTemplateId.Length == 0 || !templateIds.Contains(runTemplateId))
+						continue;
+					JArray runTokens = property.Value as JArray;
+					if (runTokens == null)
+						continue;
+					var runIds = new HashSet<string>(StringComparer.Ordinal);
+					var run = new List<CycleTaskItem>();
+					foreach (JToken taskToken in runTokens)
+					{
+						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, runIds, true, true, ref taskOrderFloor);
+						if (task != null)
+							run.Add(task);
+					}
+					result.TemplateRuns[runTemplateId] = run;
+				}
+			}
+
+			List<CycleTaskItem> activeRun;
+			if (!result.TemplateRuns.TryGetValue(activeTemplateId, out activeRun))
+			{
+				activeRun = new List<CycleTaskItem>();
+				var activeIds = new HashSet<string>(StringComparer.Ordinal);
+				if (activeTasksToken == null && activeTemplate.Tasks.Count > 0)
+				{
+					// Legacy files without active_tasks fall back to the template definitions.
+					// An explicitly persisted empty array stays empty (user removed every task).
+					for (int i = 0; i < activeTemplate.Tasks.Count; i++)
+						activeRun.Add(ResetRuntimeTask(activeTemplate.Tasks[i]));
+				}
+				else if (activeTasksToken != null)
+				{
+					foreach (JToken taskToken in activeTasksToken)
+					{
+						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, activeIds, true, true, ref taskOrderFloor);
+						if (task != null)
+							activeRun.Add(task);
+					}
+				}
+				result.TemplateRuns[activeTemplateId] = activeRun;
+			}
+
+			for (int i = 0; i < result.EnabledTemplateIds.Count; i++)
+			{
+				string enabledId = result.EnabledTemplateIds[i];
+				if (result.TemplateRuns.ContainsKey(enabledId))
+					continue;
+				CycleTemplate enabledTemplate = result.FindTemplate(enabledId);
+				var enabledRun = new List<CycleTaskItem>();
+				if (enabledTemplate != null)
+				{
+					for (int j = 0; j < enabledTemplate.Tasks.Count; j++)
+						enabledRun.Add(ResetRuntimeTask(enabledTemplate.Tasks[j]));
+				}
+				result.TemplateRuns[enabledId] = enabledRun;
 			}
 
 			int nextOrder = GetInt(root, "next_created_order", 1);
@@ -520,6 +585,17 @@ namespace OniPlus.CycleCountdown
 				["hud_x_ratio"] = Clamp01(config.HudXRatio),
 				["hud_y_ratio"] = Clamp01(config.HudYRatio)
 			};
+			var enabledIds = new JArray();
+			var seenEnabled = new HashSet<string>(StringComparer.Ordinal);
+			if (config.EnabledTemplateIds != null)
+			{
+				foreach (string enabledId in config.EnabledTemplateIds)
+				{
+					if (!string.IsNullOrEmpty(enabledId) && config.FindTemplate(enabledId) != null && seenEnabled.Add(enabledId))
+						enabledIds.Add(enabledId);
+				}
+			}
+			root["enabled_template_ids"] = enabledIds;
 			var categories = new JArray();
 			foreach (CycleCategory category in config.Categories)
 			{
@@ -557,25 +633,61 @@ namespace OniPlus.CycleCountdown
 				});
 			}
 			root["templates"] = templates;
-			var activeTasks = new JArray();
-			foreach (CycleTaskItem task in config.ActiveTasks)
+			var runs = new JObject();
+			if (config.TemplateRuns != null)
 			{
-				activeTasks.Add(new JObject
+				foreach (CycleTemplate template in config.Templates)
 				{
-					["id"] = task.Id,
-					["target_cycle"] = task.TargetCycle,
-					["category_id"] = task.CategoryId,
-					["title"] = task.Title,
-					["note"] = task.Note ?? string.Empty,
-					["status"] = (int)task.Status,
-					["created_order"] = task.CreatedOrder,
-					["span_start_cycle"] = task.SpanStartCycle,
-					["span"] = task.Span,
-					["snooze_count"] = task.SnoozeCount
-				});
+					List<CycleTaskItem> run;
+					if (config.TemplateRuns.TryGetValue(template.Id, out run) && run != null)
+						runs[template.Id] = SerializeTasks(run);
+				}
+			}
+			root["template_runs"] = runs;
+			var activeTasks = new JArray();
+			var activeIds = new HashSet<string>(StringComparer.Ordinal);
+			List<CycleTaskItem> selectedRun = config.FindRun(config.ActiveTemplateId);
+			if (selectedRun != null)
+			{
+				foreach (CycleTaskItem task in selectedRun)
+				{
+					if (task != null && activeIds.Add(task.Id))
+						activeTasks.Add(WriteTask(task));
+				}
 			}
 			root["active_tasks"] = activeTasks;
 			return root;
+		}
+
+		private static JArray SerializeTasks(List<CycleTaskItem> tasks)
+		{
+			var array = new JArray();
+			var seen = new HashSet<string>(StringComparer.Ordinal);
+			if (tasks == null)
+				return array;
+			foreach (CycleTaskItem task in tasks)
+			{
+				if (task != null && seen.Add(task.Id))
+					array.Add(WriteTask(task));
+			}
+			return array;
+		}
+
+		private static JObject WriteTask(CycleTaskItem task)
+		{
+			return new JObject
+			{
+				["id"] = task.Id,
+				["target_cycle"] = task.TargetCycle,
+				["category_id"] = task.CategoryId,
+				["title"] = task.Title,
+				["note"] = task.Note ?? string.Empty,
+				["status"] = (int)task.Status,
+				["created_order"] = task.CreatedOrder,
+				["span_start_cycle"] = task.SpanStartCycle,
+				["span"] = task.Span,
+				["snooze_count"] = task.SnoozeCount
+			};
 		}
 
 		private bool Commit()
@@ -595,16 +707,49 @@ namespace OniPlus.CycleCountdown
 			LastError = string.Empty;
 		}
 
-		private CycleTaskItem FindActiveTask(string taskId)
+		private CycleTaskItem FindTaskInRun(string templateId, string taskId)
 		{
 			if (string.IsNullOrEmpty(taskId) || Config == null)
 				return null;
-			for (int i = 0; i < Config.ActiveTasks.Count; i++)
+			List<CycleTaskItem> run = Config.FindRun(string.IsNullOrEmpty(templateId) ? Config.ActiveTemplateId : templateId);
+			if (run == null)
+				return null;
+			for (int i = 0; i < run.Count; i++)
 			{
-				if (string.Equals(Config.ActiveTasks[i].Id, taskId, StringComparison.Ordinal))
-					return Config.ActiveTasks[i];
+				if (string.Equals(run[i].Id, taskId, StringComparison.Ordinal))
+					return run[i];
 			}
 			return null;
+		}
+
+		private CycleTaskItem FindActiveTask(string taskId)
+		{
+			return FindTaskInRun(Config != null ? Config.ActiveTemplateId : string.Empty, taskId);
+		}
+
+		private List<CycleTaskItem> EnsureRun(string templateId)
+		{
+			if (Config == null || string.IsNullOrEmpty(templateId))
+				return null;
+			CycleTemplate template = Config.FindTemplate(templateId);
+			if (template == null)
+				return null;
+			if (Config.TemplateRuns == null)
+				Config.TemplateRuns = new Dictionary<string, List<CycleTaskItem>>(StringComparer.Ordinal);
+			List<CycleTaskItem> run;
+			if (!Config.TemplateRuns.TryGetValue(templateId, out run) || run == null)
+			{
+				run = new List<CycleTaskItem>();
+				for (int i = 0; i < template.Tasks.Count; i++)
+				{
+					CycleTaskItem task = ResetRuntimeTask(template.Tasks[i]);
+					if (task.CreatedOrder <= 0)
+						task.CreatedOrder = ReserveCreatedOrder();
+					run.Add(task);
+				}
+				Config.TemplateRuns[templateId] = run;
+			}
+			return run;
 		}
 
 		private CycleCategory FindCategory(string categoryId)
@@ -647,8 +792,19 @@ namespace OniPlus.CycleCountdown
 
 		private static IEnumerable<string> CollectTaskIds(CycleTaskConfig config)
 		{
-			for (int i = 0; i < config.ActiveTasks.Count; i++)
-				yield return config.ActiveTasks[i].Id;
+			if (config.TemplateRuns != null)
+			{
+				foreach (KeyValuePair<string, List<CycleTaskItem>> pair in config.TemplateRuns)
+				{
+					if (pair.Value == null)
+						continue;
+					for (int i = 0; i < pair.Value.Count; i++)
+					{
+						if (pair.Value[i] != null)
+							yield return pair.Value[i].Id;
+					}
+				}
+			}
 			for (int i = 0; i < config.Templates.Count; i++)
 			{
 				for (int j = 0; j < config.Templates[i].Tasks.Count; j++)
@@ -666,8 +822,16 @@ namespace OniPlus.CycleCountdown
 		private void RefreshOrderFloor()
 		{
 			int max = 0;
-			for (int i = 0; i < Config.ActiveTasks.Count; i++)
-				max = Math.Max(max, Config.ActiveTasks[i].CreatedOrder);
+			if (Config.TemplateRuns != null)
+			{
+				foreach (KeyValuePair<string, List<CycleTaskItem>> pair in Config.TemplateRuns)
+				{
+					if (pair.Value == null)
+						continue;
+					for (int i = 0; i < pair.Value.Count; i++)
+						max = Math.Max(max, pair.Value[i].CreatedOrder);
+				}
+			}
 			for (int i = 0; i < Config.Templates.Count; i++)
 			{
 				for (int j = 0; j < Config.Templates[i].Tasks.Count; j++)
@@ -683,17 +847,30 @@ namespace OniPlus.CycleCountdown
 				template.Tasks.Add(source[i].ToTemplateTask());
 		}
 
-		private void LoadTemplateIntoActive(CycleTemplate template)
+		internal bool IsTemplateEnabled(string templateId)
 		{
-			Config.ActiveTasks.Clear();
-			for (int i = 0; i < template.Tasks.Count; i++)
+			return Config != null && Config.IsTemplateEnabled(templateId);
+		}
+
+		internal bool SetTemplateEnabled(string templateId, bool enabled)
+		{
+			ClearError();
+			CycleTemplate template = Config != null ? Config.FindTemplate(templateId) : null;
+			if (template == null)
+				return Fail("模板不存在或已被删除。");
+			if (Config.EnabledTemplateIds == null)
+				Config.EnabledTemplateIds = new List<string>();
+			if (enabled)
 			{
-				CycleTaskItem task = ResetRuntimeTask(template.Tasks[i]);
-				if (task.CreatedOrder <= 0)
-					task.CreatedOrder = ReserveCreatedOrder();
-				Config.ActiveTasks.Add(task);
+				if (!Config.IsTemplateEnabled(template.Id))
+					Config.EnabledTemplateIds.Add(template.Id);
+				EnsureRun(template.Id);
 			}
-			RefreshOrderFloor();
+			else
+			{
+				Config.EnabledTemplateIds.RemoveAll(id => string.Equals(id, template.Id, StringComparison.Ordinal));
+			}
+			return Commit();
 		}
 
 		internal bool SwitchTemplate(string templateId)
@@ -703,7 +880,7 @@ namespace OniPlus.CycleCountdown
 			if (template == null)
 				return Fail("模板不存在或已被删除。");
 			Config.ActiveTemplateId = template.Id;
-			LoadTemplateIntoActive(template);
+			EnsureRun(template.Id);
 			return Commit();
 		}
 
@@ -713,7 +890,8 @@ namespace OniPlus.CycleCountdown
 			CycleTemplate template = Config.ActiveTemplate;
 			if (template == null)
 				return Fail("当前激活模板不存在。");
-			LoadTemplateTasksIntoTemplate(template, Config.ActiveTasks);
+			List<CycleTaskItem> run = EnsureRun(template.Id);
+			LoadTemplateTasksIntoTemplate(template, run ?? new List<CycleTaskItem>());
 			return Commit();
 		}
 
@@ -729,8 +907,19 @@ namespace OniPlus.CycleCountdown
 				Name = name.Trim(),
 				BuiltIn = false
 			};
-			LoadTemplateTasksIntoTemplate(template, Config.ActiveTasks);
+			List<CycleTaskItem> sourceRun = EnsureRun(Config.ActiveTemplateId) ?? new List<CycleTaskItem>();
+			LoadTemplateTasksIntoTemplate(template, sourceRun);
 			Config.Templates.Add(template);
+			var copiedRun = new List<CycleTaskItem>();
+			for (int i = 0; i < sourceRun.Count; i++)
+				copiedRun.Add(sourceRun[i].Clone());
+			if (Config.TemplateRuns == null)
+				Config.TemplateRuns = new Dictionary<string, List<CycleTaskItem>>(StringComparer.Ordinal);
+			Config.TemplateRuns[templateId] = copiedRun;
+			if (Config.EnabledTemplateIds == null)
+				Config.EnabledTemplateIds = new List<string>();
+			if (!Config.IsTemplateEnabled(templateId))
+				Config.EnabledTemplateIds.Add(templateId);
 			Config.ActiveTemplateId = templateId;
 			RefreshOrderFloor();
 			return Commit();
@@ -750,8 +939,14 @@ namespace OniPlus.CycleCountdown
 				Tasks = new List<CycleTaskItem>()
 			};
 			Config.Templates.Add(template);
+			if (Config.TemplateRuns == null)
+				Config.TemplateRuns = new Dictionary<string, List<CycleTaskItem>>(StringComparer.Ordinal);
+			Config.TemplateRuns[templateId] = new List<CycleTaskItem>();
+			if (Config.EnabledTemplateIds == null)
+				Config.EnabledTemplateIds = new List<string>();
+			if (!Config.IsTemplateEnabled(templateId))
+				Config.EnabledTemplateIds.Add(templateId);
 			Config.ActiveTemplateId = templateId;
-			Config.ActiveTasks.Clear();
 			return Commit();
 		}
 
@@ -765,32 +960,33 @@ namespace OniPlus.CycleCountdown
 				return Fail("至少需要保留一个模板。");
 			bool wasActive = string.Equals(Config.ActiveTemplateId, templateId, StringComparison.Ordinal);
 			Config.Templates.Remove(template);
+			if (Config.EnabledTemplateIds != null)
+				Config.EnabledTemplateIds.RemoveAll(id => string.Equals(id, templateId, StringComparison.Ordinal));
+			if (Config.TemplateRuns != null)
+				Config.TemplateRuns.Remove(templateId);
 			if (wasActive)
 			{
 				CycleTemplate fallback = Config.Templates[0];
 				Config.ActiveTemplateId = fallback.Id;
-				LoadTemplateIntoActive(fallback);
+				EnsureRun(fallback.Id);
 			}
 			return Commit();
 		}
 
-		internal bool ResetAllProgress()
+		private void ResetRunProgress(CycleTemplate template, List<CycleTaskItem> run)
 		{
-			ClearError();
-			// Reset the running list in place so unsaved task edits and newly added
-			// tasks survive a new-colony quick reset; switching templates reloads them.
-			// Snoozed tasks also revert to the active template's planned target cycle.
-			CycleTemplate activeTemplate = Config.FindTemplate(Config.ActiveTemplateId);
-			for (int i = 0; i < Config.ActiveTasks.Count; i++)
+			if (run == null)
+				return;
+			for (int i = 0; i < run.Count; i++)
 			{
-				CycleTaskItem task = Config.ActiveTasks[i];
-				if (task.SnoozeCount > 0 && activeTemplate != null)
+				CycleTaskItem task = run[i];
+				if (task.SnoozeCount > 0 && template != null)
 				{
-					for (int j = 0; j < activeTemplate.Tasks.Count; j++)
+					for (int j = 0; j < template.Tasks.Count; j++)
 					{
-						if (string.Equals(activeTemplate.Tasks[j].Id, task.Id, StringComparison.Ordinal))
+						if (string.Equals(template.Tasks[j].Id, task.Id, StringComparison.Ordinal))
 						{
-							task.TargetCycle = activeTemplate.Tasks[j].TargetCycle;
+							task.TargetCycle = template.Tasks[j].TargetCycle;
 							break;
 						}
 					}
@@ -800,7 +996,37 @@ namespace OniPlus.CycleCountdown
 				task.Span = 0;
 				task.SpanStartCycle = 0;
 			}
+		}
+
+		internal bool ResetCurrentTemplateProgress()
+		{
+			ClearError();
+			CycleTemplate template = Config.ActiveTemplate;
+			if (template == null)
+				return Fail("当前激活模板不存在。");
+			ResetRunProgress(template, EnsureRun(template.Id));
 			return Commit();
+		}
+
+		internal bool ResetAllEnabledProgress()
+		{
+			ClearError();
+			if (Config.EnabledTemplateIds == null || Config.EnabledTemplateIds.Count == 0)
+				return Fail("当前没有已启用模板可重置。");
+			for (int i = 0; i < Config.EnabledTemplateIds.Count; i++)
+			{
+				string templateId = Config.EnabledTemplateIds[i];
+				CycleTemplate template = Config.FindTemplate(templateId);
+				if (template != null)
+					ResetRunProgress(template, EnsureRun(templateId));
+			}
+			return Commit();
+		}
+
+		internal bool ResetAllProgress()
+		{
+			// Compatibility alias: resolve the selected editing template only.
+			return ResetCurrentTemplateProgress();
 		}
 
 		internal bool AddCustomCategory(string label, string colorHex, out string categoryId)
@@ -845,6 +1071,11 @@ namespace OniPlus.CycleCountdown
 
 		internal bool AddTask(int targetCycle, string categoryId, string title, string note)
 		{
+			return AddTask(Config != null ? Config.ActiveTemplateId : string.Empty, targetCycle, categoryId, title, note);
+		}
+
+		internal bool AddTask(string templateId, int targetCycle, string categoryId, string title, string note)
+		{
 			ClearError();
 			if (!CycleTaskValidator.ValidateTargetCycle(targetCycle, out string targetError))
 				return Fail(targetError);
@@ -852,8 +1083,11 @@ namespace OniPlus.CycleCountdown
 				return Fail(titleError);
 			if (FindCategory(categoryId) == null)
 				return Fail("请选择有效的任务分类。");
+			List<CycleTaskItem> run = EnsureRun(templateId);
+			if (run == null)
+				return Fail("模板不存在或已被删除。");
 			string taskId = GenerateUniqueId("task-", CollectTaskIds(Config), index => index.ToString(CultureInfo.InvariantCulture));
-			Config.ActiveTasks.Add(new CycleTaskItem
+			run.Add(new CycleTaskItem
 			{
 				Id = taskId,
 				TargetCycle = targetCycle,
@@ -871,8 +1105,13 @@ namespace OniPlus.CycleCountdown
 
 		internal bool UpdateTask(string taskId, int targetCycle, string categoryId, string title, string note)
 		{
+			return UpdateTask(Config != null ? Config.ActiveTemplateId : string.Empty, taskId, targetCycle, categoryId, title, note);
+		}
+
+		internal bool UpdateTask(string templateId, string taskId, int targetCycle, string categoryId, string title, string note)
+		{
 			ClearError();
-			CycleTaskItem task = FindActiveTask(taskId);
+			CycleTaskItem task = FindTaskInRun(templateId ?? Config.ActiveTemplateId, taskId);
 			if (task == null)
 				return Fail("任务不存在或已被删除。");
 			if (!CycleTaskValidator.ValidateTargetCycle(targetCycle, out string targetError))
@@ -894,18 +1133,31 @@ namespace OniPlus.CycleCountdown
 
 		internal bool DeleteTask(string taskId)
 		{
+			return DeleteTask(Config != null ? Config.ActiveTemplateId : string.Empty, taskId);
+		}
+
+		internal bool DeleteTask(string templateId, string taskId)
+		{
 			ClearError();
-			CycleTaskItem task = FindActiveTask(taskId);
+			CycleTaskItem task = FindTaskInRun(templateId ?? Config.ActiveTemplateId, taskId);
 			if (task == null)
 				return Fail("任务不存在或已被删除。");
-			Config.ActiveTasks.Remove(task);
+			List<CycleTaskItem> run = Config.FindRun(templateId ?? Config.ActiveTemplateId);
+			if (run == null)
+				return Fail("模板不存在或已被删除。");
+			run.Remove(task);
 			return Commit();
 		}
 
 		internal bool SetTaskStatus(string taskId, CycleTaskStatus status)
 		{
+			return SetTaskStatus(Config != null ? Config.ActiveTemplateId : string.Empty, taskId, status);
+		}
+
+		internal bool SetTaskStatus(string templateId, string taskId, CycleTaskStatus status)
+		{
 			ClearError();
-			CycleTaskItem task = FindActiveTask(taskId);
+			CycleTaskItem task = FindTaskInRun(templateId ?? Config.ActiveTemplateId, taskId);
 			if (task == null)
 				return Fail("任务不存在或已被删除。");
 			task.Status = status == CycleTaskStatus.Completed ? CycleTaskStatus.Completed
@@ -916,11 +1168,19 @@ namespace OniPlus.CycleCountdown
 		internal bool MarkCompleted(string taskId) => SetTaskStatus(taskId, CycleTaskStatus.Completed);
 		internal bool MarkSkipped(string taskId) => SetTaskStatus(taskId, CycleTaskStatus.Skipped);
 		internal bool RestorePending(string taskId) => SetTaskStatus(taskId, CycleTaskStatus.Pending);
+		internal bool MarkCompleted(string templateId, string taskId) => SetTaskStatus(templateId, taskId, CycleTaskStatus.Completed);
+		internal bool MarkSkipped(string templateId, string taskId) => SetTaskStatus(templateId, taskId, CycleTaskStatus.Skipped);
+		internal bool RestorePending(string templateId, string taskId) => SetTaskStatus(templateId, taskId, CycleTaskStatus.Pending);
 
 		internal bool SnoozeTask(string taskId, int currentDisplayCycle)
 		{
+			return SnoozeTask(Config != null ? Config.ActiveTemplateId : string.Empty, taskId, currentDisplayCycle);
+		}
+
+		internal bool SnoozeTask(string templateId, string taskId, int currentDisplayCycle)
+		{
 			ClearError();
-			CycleTaskItem task = FindActiveTask(taskId);
+			CycleTaskItem task = FindTaskInRun(templateId ?? Config.ActiveTemplateId, taskId);
 			if (task == null)
 				return Fail("任务不存在或已被删除。");
 			if (currentDisplayCycle <= 0)

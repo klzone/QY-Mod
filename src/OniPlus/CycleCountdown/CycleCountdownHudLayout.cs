@@ -33,6 +33,9 @@ namespace OniPlus.CycleCountdown
 
 		// Capsule.
 		internal const float CapsuleHeight = 26f;
+		internal const float CapsuleRowSpacing = 3f;
+		internal const int CapsuleMaxVisibleRows = 5;
+		internal const int CapsuleTemplateNameFontSize = 11;
 		// Left-to-right: clock column, countdown badge, task title. The extra
 		// 52 px reserves 48 px for the clock plus its 4 px gap without
 		// compressing the existing 74 px badge text or ~182 px title column.
@@ -116,6 +119,46 @@ namespace OniPlus.CycleCountdown
 		internal static CycleHudSize CapsuleBadgeSize()
 		{
 			return new CycleHudSize(CapsuleBadgeWidth, CapsuleHeight - CapsuleBadgeVerticalInset * 2f);
+		}
+
+		internal static int ClampVisibleRowCount(int rowCount)
+		{
+			if (rowCount < 1)
+				return 1;
+			if (rowCount > CapsuleMaxVisibleRows)
+				return CapsuleMaxVisibleRows;
+			return rowCount;
+		}
+
+		internal static float CapsuleStackHeight(int rowCount)
+		{
+			int rows = ClampVisibleRowCount(rowCount);
+			return rows * CapsuleHeight + (rows - 1) * CapsuleRowSpacing;
+		}
+
+		internal static float CapsuleRowTopOffset(int rowIndex)
+		{
+			if (rowIndex < 0)
+				rowIndex = 0;
+			if (rowIndex >= CapsuleMaxVisibleRows)
+				rowIndex = CapsuleMaxVisibleRows - 1;
+			return rowIndex * (CapsuleHeight + CapsuleRowSpacing);
+		}
+
+		internal static CycleHudSize CapsuleStackSize(float canvasWidth, int rowCount)
+		{
+			CycleHudSize single = CapsuleSize(canvasWidth);
+			return new CycleHudSize(single.Width, CapsuleStackHeight(rowCount));
+		}
+
+		internal static float DropdownBelowY(float stackBottomY, float dropdownHeight, float gap)
+		{
+			return stackBottomY - gap - dropdownHeight;
+		}
+
+		internal static float DropdownAboveY(float stackTopY, float dropdownHeight, float gap)
+		{
+			return stackTopY + gap;
 		}
 
 		internal static float CapsuleClockLeftOffset()

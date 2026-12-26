@@ -16,6 +16,17 @@ namespace OniPlus.Tests
 			return CycleTaskCalculator.BuildBoard(tasks, displayCycle);
 		}
 
+		private static CycleTaskConfig MultiTemplateConfig()
+		{
+			CycleTaskConfig config = CycleTaskDefaults.CreateDefaultConfig();
+			config.EnabledTemplateIds.Add(CycleTaskDefaults.CompactTemplateId);
+			var run = new List<CycleTaskItem>();
+			foreach (CycleTaskItem task in config.FindTemplate(CycleTaskDefaults.CompactTemplateId).Tasks)
+				run.Add(task.Clone());
+			config.TemplateRuns[CycleTaskDefaults.CompactTemplateId] = run;
+			return config;
+		}
+
 		[Fact]
 		public void InitialCheck_OpensDecisionAndRequestsPause_WhenOverdue()
 		{
@@ -132,6 +143,76 @@ namespace OniPlus.Tests
 			Assert.Equal(2, board.OverdueCount);
 			planner.OnDecisionOpened();
 			Assert.False(planner.OnCycleCheck(board, 12, false).OpenDecision);
+		}
+
+		[Fact]
+		public void MultiTemplateSummary_OpensSinglePauseDecision_AndAggregatesUntilAllHandled()
+		{
+			CycleTaskConfig config = MultiTemplateConfig();
+			CycleTaskBoard summary = CycleTaskCalculator.BuildEnabledSummaryBoard(config, 15);
+			Assert.True(summary.HasOverduePending);
+			Assert.Equal(2, summary.OverdueCount);
+			var planner = new CycleReminderPlanner();
+			CycleReminderDecision opened = planner.OnCycleCheck(summary, 15, false);
+			Assert.True(opened.FlashCapsule);
+			Assert.True(opened.OpenDecision);
+			Assert.True(opened.PauseGame);
+			planner.OnDecisionOpened();
+			CycleReminderDecision duplicate = planner.OnCycleCheck(summary, 15, false);
+			Assert.False(duplicate.OpenDecision);
+			Assert.False(duplicate.PauseGame);
+			planner.OnDecisionClosed(summary);
+
+			// Handling only the standard task still leaves the compact task overdue.
+			config.FindRun(CycleTaskDefaults.StandardTemplateId)[0].Status = CycleTaskStatus.Completed;
+			CycleTaskBoard oneLeft = CycleTaskCalculator.BuildEnabledSummaryBoard(config, 16);
+			Assert.True(oneLeft.HasOverduePending);
+			Assert.Equal(1, oneLeft.OverdueCount);
+			CycleReminderDecision reopened = planner.OnCycleCheck(oneLeft, 16, false);
+			Assert.True(reopened.OpenDecision);
+			Assert.True(reopened.PauseGame);
+
+			// Handling the remaining compact task clears the reminder and never auto-resumes.
+			config.FindRun(CycleTaskDefaults.CompactTemplateId)[0].Status = CycleTaskStatus.Skipped;
+			CycleTaskBoard cleared = CycleTaskCalculator.BuildEnabledSummaryBoard(config, 16);
+			Assert.False(cleared.HasOverduePending);
+			Assert.Equal(0, cleared.OverdueCount);
+			planner.OnDecisionClosed(cleared);
+			CycleReminderDecision done = planner.OnCycleCheck(cleared, 16, false);
+			Assert.False(done.FlashCapsule);
+			Assert.False(done.OpenDecision);
+			Assert.False(done.PauseGame);
+			Assert.False(planner.HasDeferredNewDayReminder);
+		}
+
+		[Fact]
+		public void MultiTemplateSummary_InSettings_DefersThenOpensOnce_AndIgnoresDisabledTemplates()
+		{
+			CycleTaskConfig config = MultiTemplateConfig();
+			CycleTaskBoard summary = CycleTaskCalculator.BuildEnabledSummaryBoard(config, 15);
+			var planner = new CycleReminderPlanner();
+			planner.SetSettingsOpen(true);
+			CycleReminderDecision during = planner.OnCycleCheck(summary, 15, false);
+			Assert.True(during.FlashCapsule);
+			Assert.False(during.OpenDecision);
+			Assert.False(during.PauseGame);
+			Assert.True(during.Deferred);
+			Assert.True(planner.HasDeferredNewDayReminder);
+			CycleReminderDecision afterClose = planner.OnSettingsClosed(summary, 15);
+			Assert.True(afterClose.OpenDecision);
+			Assert.True(afterClose.PauseGame);
+			Assert.False(planner.SettingsOpen);
+			Assert.False(planner.HasDeferredNewDayReminder);
+			Assert.False(planner.OnCycleCheck(summary, 15, false).OpenDecision);
+
+			config.EnabledTemplateIds.Remove(CycleTaskDefaults.CompactTemplateId);
+			config.FindRun(CycleTaskDefaults.StandardTemplateId)[0].Status = CycleTaskStatus.Completed;
+			CycleTaskBoard disabledOnly = CycleTaskCalculator.BuildEnabledSummaryBoard(config, 15);
+			Assert.False(disabledOnly.HasOverduePending);
+			var offPlanner = new CycleReminderPlanner();
+			CycleReminderDecision off = offPlanner.OnCycleCheck(disabledOnly, 15, true);
+			Assert.False(off.OpenDecision);
+			Assert.False(off.PauseGame);
 		}
 	}
 }
