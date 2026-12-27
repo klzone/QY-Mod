@@ -505,6 +505,8 @@ namespace OniPlus.CycleCountdown
 		private static string BuildRowMeta(CycleTaskDisplay display, string state)
 		{
 			CycleTaskItem task = display.Task;
+			if (task != null && task.Status == CycleTaskStatus.Completed)
+				return CycleTaskCalculator.BuildCompletedSummary(task);
 			if (!display.IsPending)
 				return "目标 " + display.TargetCycle + " 周期 · " + state;
 			string remain;
@@ -528,6 +530,8 @@ namespace OniPlus.CycleCountdown
 				+ display.Span + "（起 " + display.SpanStartCycle + "）｜剩余 " + display.Remaining
 				+ "｜比例 " + display.Ratio.ToString("0.00", CultureInfo.InvariantCulture);
 			tip += "\n色阶：" + ZoneLabel(display.Zone);
+			if (task.Status == CycleTaskStatus.Completed)
+				tip += "\n复盘：" + CycleTaskCalculator.BuildCompletedSummary(task);
 			if (task.SnoozeCount > 0)
 				tip += "｜已延迟 " + task.SnoozeCount + " 次";
 			if (!string.IsNullOrEmpty(task.Note))

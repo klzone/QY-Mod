@@ -498,6 +498,54 @@ namespace OniPlus.Tests
 		}
 
 		[Fact]
+		public void CompletedRecapCopy_ShowsActualOriginalAndSnoozeCount_WithLegacyFallback()
+		{
+			var snoozed = new CycleTaskItem
+			{
+				Status = CycleTaskStatus.Completed,
+				OriginalTargetCycle = 130,
+				TargetCycle = 135,
+				SpanStartCycle = 130,
+				Span = 5,
+				SnoozeCount = 2,
+				CompletedAtCycle = 138
+			};
+			Assert.Equal("已完成 · 实际第138周期（原定130 / 延期2次）", CycleTaskCalculator.BuildCompletedSummary(snoozed));
+			Assert.Equal("第138完 · 延2次", CycleTaskCalculator.BuildCompletedCompactSummary(snoozed));
+
+			var onTime = new CycleTaskItem
+			{
+				Status = CycleTaskStatus.Completed,
+				OriginalTargetCycle = 130,
+				TargetCycle = 130,
+				CompletedAtCycle = 128
+			};
+			Assert.Equal("已完成 · 实际第128周期（原定130）", CycleTaskCalculator.BuildCompletedSummary(onTime));
+			Assert.Equal("第128周期完", CycleTaskCalculator.BuildCompletedCompactSummary(onTime));
+
+			var legacySnoozed = new CycleTaskItem
+			{
+				Status = CycleTaskStatus.Completed,
+				OriginalTargetCycle = 130,
+				TargetCycle = 135,
+				SnoozeCount = 2
+			};
+			Assert.Equal("已完成（延期2次）", CycleTaskCalculator.BuildCompletedSummary(legacySnoozed));
+			Assert.Equal("已完成 · 延2次", CycleTaskCalculator.BuildCompletedCompactSummary(legacySnoozed));
+
+			var legacy = new CycleTaskItem
+			{
+				Status = CycleTaskStatus.Completed,
+				OriginalTargetCycle = 35,
+				TargetCycle = 35
+			};
+			Assert.Equal("已完成", CycleTaskCalculator.BuildCompletedSummary(legacy));
+			Assert.Equal("已完成", CycleTaskCalculator.BuildCompletedCompactSummary(legacy));
+			Assert.Equal("已完成", CycleTaskCalculator.BuildCompletedCompactSummary(
+				new CycleTaskItem { Status = CycleTaskStatus.Skipped }));
+		}
+
+		[Fact]
 		public void EnabledTemplateBoards_KeepIndependentSpansColorsAndOverduePulses()
 		{
 			CycleTaskConfig config = MultiTemplateConfig();
@@ -722,7 +770,7 @@ namespace OniPlus.Tests
 			Assert.Equal("副星", rows[1].ShortName);
 			Assert.Equal("主星", rows[0].LeftColumnText);
 			Assert.Equal("副星", rows[1].LeftColumnText);
-			Assert.Equal("主星·" + rows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[0], 2));
+			Assert.Equal(rows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[0], 2));
 			Assert.Equal(rows[1].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[1], 2));
 
 			CycleTaskConfig single = CycleTaskDefaults.CreateDefaultConfig();

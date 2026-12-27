@@ -62,14 +62,15 @@ namespace OniPlus.Tests
 			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.ClampFinite(float.PositiveInfinity, 0f, 1f, 0.25f), 4);
 			Assert.Equal(0f, CycleCountdownRuntimeSafety.ClampFinite(float.NaN, 0f, 1f, float.NaN), 4);
 
-			float normalized = CycleCountdownRuntimeSafety.NormalizePositionRatio(256f, 1280f, 322f, 0.5f);
-			Assert.Equal(256f / 958f, normalized, 4);
-			Assert.Equal(0f, CycleCountdownRuntimeSafety.NormalizePositionRatio(-100f, 1280f, 322f, 0.5f), 4);
-			Assert.Equal(1f, CycleCountdownRuntimeSafety.NormalizePositionRatio(5000f, 1280f, 322f, 0.5f), 4);
-			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.NormalizePositionRatio(float.NaN, 1280f, 322f, 0.25f), 4);
-			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.NormalizePositionRatio(float.PositiveInfinity, 1280f, 322f, 0.25f), 4);
+			float capsuleW = CycleCountdownHudLayout.CapsuleTotalMaxWidth;
+			float normalized = CycleCountdownRuntimeSafety.NormalizePositionRatio(256f, 1280f, capsuleW, 0.5f);
+			Assert.Equal(256f / (1280f - capsuleW), normalized, 4);
+			Assert.Equal(0f, CycleCountdownRuntimeSafety.NormalizePositionRatio(-100f, 1280f, capsuleW, 0.5f), 4);
+			Assert.Equal(1f, CycleCountdownRuntimeSafety.NormalizePositionRatio(5000f, 1280f, capsuleW, 0.5f), 4);
+			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.NormalizePositionRatio(float.NaN, 1280f, capsuleW, 0.25f), 4);
+			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.NormalizePositionRatio(float.PositiveInfinity, 1280f, capsuleW, 0.25f), 4);
 			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.NormalizePositionRatio(10f, 1280f, 1280f, 0.25f), 4);
-			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.NormalizePositionRatio(10f, float.NaN, 322f, 0.25f), 4);
+			Assert.Equal(0.25f, CycleCountdownRuntimeSafety.NormalizePositionRatio(10f, float.NaN, capsuleW, 0.25f), 4);
 		}
 
 		[Fact]
@@ -77,7 +78,7 @@ namespace OniPlus.Tests
 		{
 			float canvasW = 1280f;
 			float canvasH = 720f;
-			float capsuleW = 322f;
+			float capsuleW = CycleCountdownHudLayout.CapsuleTotalMaxWidth;
 			float[] invalid = { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -1e30f, 1e30f, -500f, 5000f };
 			for (int rows = 1; rows <= CycleCountdownHudLayout.CapsuleMaxVisibleRows; rows++)
 			{
@@ -117,7 +118,7 @@ namespace OniPlus.Tests
 			Assert.Equal((canvasH - 56f) * 0.5f, nonFinite.Y, 3);
 
 			CycleHudPoint tiny = CycleCountdownRuntimeSafety.ResolveCapsulePosition(
-				10f, 10f, 322f, 142f, true, 1f, 1f, 8f, 0f);
+				10f, 10f, CycleCountdownHudLayout.CapsuleTotalMaxWidth, 142f, true, 1f, 1f, 8f, 0f);
 			Assert.True(CycleCountdownRuntimeSafety.IsFinite(tiny.X));
 			Assert.True(CycleCountdownRuntimeSafety.IsFinite(tiny.Y));
 			Assert.Equal(0f, tiny.X, 4);
@@ -188,7 +189,7 @@ namespace OniPlus.Tests
 			reloaded.Config.HudYRatio = float.PositiveInfinity;
 			float canvasW = 1280f;
 			float canvasH = 720f;
-			float capsuleW = 322f;
+			float capsuleW = CycleCountdownHudLayout.CapsuleTotalMaxWidth;
 			float capsuleH = CycleCountdownHudLayout.CapsuleStackHeight(5);
 			CycleHudPoint safe = CycleCountdownRuntimeSafety.ResolveCapsulePosition(
 				canvasW, canvasH, capsuleW, capsuleH, reloaded.Config.HudHasCustomPosition,

@@ -36,17 +36,24 @@ namespace OniPlus.CycleCountdown
 		internal const float CapsuleRowSpacing = 3f;
 		internal const int CapsuleMaxVisibleRows = 5;
 		internal const int CapsuleTemplateNameFontSize = 11;
-		// Left-to-right: clock column, countdown badge, task title. The extra
-		// 52 px reserves 48 px for the clock plus its 4 px gap without
-		// compressing the existing 74 px badge text or ~182 px title column.
+		// Right-side task row width: 48 px category/template short name,
+		// 78 px countdown badge and 182 px title at the canonical 322 px width.
 		internal const float CapsuleMaxWidth = 322f;
 		internal const float CapsuleMinWidth = 200f;
 		internal const float CapsuleEdgeClearance = 48f;
 		internal const float CapsuleInnerPadding = 3f;
-		internal const float CapsuleClockWidth = 48f;
+		internal const float CapsuleTemplateNameWidth = 48f;
+		internal const float CapsuleTemplateNameVerticalInset = 1f;
+		// Independent left clock block: 70 px wide, at least 30 px tall, 4 px
+		// clear of the right-side task stack. Total container width is 396 px.
+		internal const float CapsuleClockWidth = 70f;
+		internal const float CapsuleClockMinHeight = 30f;
 		internal const float CapsuleClockVerticalInset = 1f;
 		internal const float CapsuleClockGap = 4f;
 		internal const float CapsuleClockTextInsetX = 2f;
+		internal const float CapsuleTaskStackLeftOffset = CapsuleClockWidth + CapsuleClockGap;
+		internal const float CapsuleTotalMaxWidth = CapsuleTaskStackLeftOffset + CapsuleMaxWidth;
+		internal const float CapsuleMinTotalWidth = CapsuleTaskStackLeftOffset + CapsuleMinWidth;
 		internal const float CapsuleBadgeWidth = 78f;
 		internal const float CapsuleBadgeVerticalInset = 1f;
 		internal const float CapsuleBadgeGap = 4f;
@@ -55,7 +62,7 @@ namespace OniPlus.CycleCountdown
 		internal const int HudCanvasSortingOrder = 100;
 		internal const float CapsuleBadgeTextInsetX = 2f;
 		internal const float CapsuleTitleVerticalInset = 1f;
-		internal const int CapsuleClockFontSize = 11;
+		internal const int CapsuleClockFontSize = 16;
 		internal const int CapsuleCountdownFontSize = 11;
 		internal const int CapsuleTitleFontSize = 11;
 
@@ -109,14 +116,50 @@ namespace OniPlus.CycleCountdown
 			return rectHeight >= RequiredLineHeight(fontSize);
 		}
 
+		/// <summary>
+		/// Conservative single-line check for compact HUD copy using CJK em
+		/// advances for non-ASCII text and narrower advances for digits and dots.
+		/// </summary>
+		internal static bool FitsSingleLineText(string text, int fontSize, float rectWidth, float rectHeight)
+		{
+			if (!HasRoomForSingleLine(fontSize, rectHeight) || rectWidth <= 0f)
+				return false;
+			if (string.IsNullOrEmpty(text))
+				return true;
+			float estimated = 0f;
+			for (int i = 0; i < text.Length; i++)
+			{
+				char c = text[i];
+				if (c > 0x2E7F)
+					estimated += fontSize;
+				else if (c == ' ')
+					estimated += fontSize * 0.35f;
+				else if (c == '·')
+					estimated += fontSize * 0.45f;
+				else
+					estimated += fontSize * 0.62f;
+			}
+			return estimated <= rectWidth;
+		}
+
 		internal static CycleHudSize CapsuleSize(float canvasWidth)
 		{
 			float width = canvasWidth - CapsuleEdgeClearance;
-			if (float.IsNaN(width) || width < CapsuleMinWidth)
-				width = CapsuleMinWidth;
-			if (width > CapsuleMaxWidth)
-				width = CapsuleMaxWidth;
+			if (float.IsNaN(width) || width < CapsuleMinTotalWidth)
+				width = CapsuleMinTotalWidth;
+			if (width > CapsuleTotalMaxWidth)
+				width = CapsuleTotalMaxWidth;
 			return new CycleHudSize(width, CapsuleHeight);
+		}
+
+		internal static float CapsuleTaskRowWidth(float canvasWidth)
+		{
+			float rowWidth = CapsuleSize(canvasWidth).Width - CapsuleTaskStackLeftOffset;
+			if (float.IsNaN(rowWidth) || rowWidth < CapsuleMinWidth)
+				rowWidth = CapsuleMinWidth;
+			if (rowWidth > CapsuleMaxWidth)
+				rowWidth = CapsuleMaxWidth;
+			return rowWidth;
 		}
 
 		internal static CycleHudSize CapsuleBadgeSize()
@@ -166,23 +209,49 @@ namespace OniPlus.CycleCountdown
 
 		internal static float CapsuleClockLeftOffset()
 		{
-			return CapsuleInnerPadding;
+			return 0f;
 		}
 
 		internal static CycleHudSize CapsuleClockSize()
 		{
-			return new CycleHudSize(CapsuleClockWidth, CapsuleHeight - CapsuleClockVerticalInset * 2f);
+			return new CycleHudSize(CapsuleClockWidth, CapsuleClockMinHeight);
+		}
+
+		internal static float CapsuleClockHeight(int rowCount)
+		{
+			return Math.Max(CapsuleClockMinHeight, CapsuleStackHeight(rowCount));
 		}
 
 		internal static CycleHudSize CapsuleClockTextSize()
 		{
-			CycleHudSize clock = CapsuleClockSize();
-			return new CycleHudSize(clock.Width - CapsuleClockTextInsetX * 2f, clock.Height);
+			return CapsuleClockTextSize(1);
+		}
+
+		internal static CycleHudSize CapsuleClockTextSize(int rowCount)
+		{
+			return new CycleHudSize(CapsuleClockWidth - CapsuleClockTextInsetX * 2f,
+				CapsuleClockHeight(rowCount) - CapsuleClockVerticalInset * 2f);
+		}
+
+		internal static float CapsuleTemplateNameLeftOffset()
+		{
+			return CapsuleInnerPadding;
+		}
+
+		internal static CycleHudSize CapsuleTemplateNameSize()
+		{
+			return new CycleHudSize(CapsuleTemplateNameWidth, CapsuleHeight - CapsuleTemplateNameVerticalInset * 2f);
+		}
+
+		internal static CycleHudSize CapsuleTemplateNameTextSize()
+		{
+			CycleHudSize column = CapsuleTemplateNameSize();
+			return new CycleHudSize(column.Width - CapsuleClockTextInsetX * 2f, column.Height);
 		}
 
 		internal static float CapsuleBadgeLeftOffset()
 		{
-			return CapsuleClockLeftOffset() + CapsuleClockWidth + CapsuleClockGap;
+			return CapsuleTemplateNameLeftOffset() + CapsuleTemplateNameWidth + CapsuleClockGap;
 		}
 
 		internal static CycleHudSize CapsuleBadgeTextSize()
@@ -196,9 +265,9 @@ namespace OniPlus.CycleCountdown
 			return CapsuleBadgeLeftOffset() + CapsuleBadgeWidth + CapsuleBadgeGap;
 		}
 
-		internal static CycleHudSize CapsuleTitleSize(float capsuleWidth)
+		internal static CycleHudSize CapsuleTitleSize(float rowWidth)
 		{
-			float width = capsuleWidth - CapsuleTitleLeftOffset() - CapsuleInnerPadding;
+			float width = rowWidth - CapsuleTitleLeftOffset() - CapsuleInnerPadding;
 			float height = CapsuleHeight - CapsuleTitleVerticalInset * 2f;
 			return new CycleHudSize(width, height);
 		}

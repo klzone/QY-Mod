@@ -12,17 +12,29 @@ namespace OniPlus.CycleCountdown
 	{
 		internal static int GetDisplayCycle()
 		{
+			int displayCycle;
+			if (TryGetDisplayCycle(out displayCycle))
+				return displayCycle;
+			return 1;
+		}
+
+		internal static bool TryGetDisplayCycle(out int displayCycle)
+		{
+			displayCycle = 1;
 			try
 			{
 				GameClock clock = GameClock.Instance;
 				if (clock != null)
-					return CycleTaskCalculator.DisplayCycleFromRaw(clock.GetCycle());
+				{
+					displayCycle = CycleTaskCalculator.DisplayCycleFromRaw(clock.GetCycle());
+					return true;
+				}
 			}
 			catch
 			{
-				// Fall through to the first display cycle while the clock is unavailable.
+				// The clock is unavailable; callers fall back to a null completion cycle.
 			}
-			return 1;
+			return false;
 		}
 
 		internal static Color ToColor(CycleRgb rgb, float alpha = 1f)

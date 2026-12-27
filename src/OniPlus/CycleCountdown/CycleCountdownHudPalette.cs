@@ -16,6 +16,7 @@ namespace OniPlus.CycleCountdown
 		internal const float CapsuleBackgroundAlpha = 1f;
 		internal const float CapsuleBadgeBackgroundAlpha = 0.96f;
 		internal const float CapsuleClockBackgroundAlpha = 0.94f;
+		internal const float ClockBlockBackgroundAlpha = 0.96f;
 		// Clock column mixes the capsule color toward white so dark ink keeps
 		// >= 4.5:1 contrast on every background, including overdue pulses.
 		internal const float CapsuleClockWhiteMix = 0.28f;
@@ -30,6 +31,8 @@ namespace OniPlus.CycleCountdown
 		internal static readonly CycleRgb White = new CycleRgb(1f, 1f, 1f);
 		internal static readonly CycleRgb DarkInk = new CycleRgb(0.01f, 0.02f, 0.04f);
 		internal static readonly CycleRgb BadgeDarkBase = new CycleRgb(0.04f, 0.06f, 0.09f);
+		internal static readonly CycleRgb ClockBlockFill = new CycleRgb(0.03f, 0.05f, 0.09f);
+		internal static readonly CycleRgb ClockBlockInk = new CycleRgb(0.98f, 0.99f, 1f);
 		internal static readonly CycleRgb PanelBackground = new CycleRgb(0.08f, 0.10f, 0.14f);
 		internal static readonly CycleRgb RowNearestBackground = new CycleRgb(0.18f, 0.23f, 0.32f);
 		internal static readonly CycleRgb RowNormalBackground = new CycleRgb(0.10f, 0.13f, 0.19f);
@@ -107,6 +110,16 @@ namespace OniPlus.CycleCountdown
 		internal static CycleRgb CapsuleClockForeground()
 		{
 			return DarkInk;
+		}
+
+		internal static CycleRgb ClockBlockBackground()
+		{
+			return ClockBlockFill;
+		}
+
+		internal static CycleRgb ClockBlockForeground()
+		{
+			return ClockBlockInk;
 		}
 
 		internal static CycleRgb DropdownHeaderForeground()
@@ -207,6 +220,11 @@ namespace OniPlus.CycleCountdown
 		internal static CycleRgb EffectiveCapsuleClock(CycleRgb capsuleBackground, CycleRgb effectiveCapsule)
 		{
 			return Blend(CapsuleClockBackground(capsuleBackground), CapsuleClockBackgroundAlpha, effectiveCapsule);
+		}
+
+		internal static CycleRgb EffectiveClockBlock(CycleRgb sceneBackground)
+		{
+			return Blend(ClockBlockBackground(), ClockBlockBackgroundAlpha, sceneBackground);
 		}
 
 		internal static float RelativeLuminance(CycleRgb color)

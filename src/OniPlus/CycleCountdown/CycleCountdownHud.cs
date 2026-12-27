@@ -36,6 +36,10 @@ namespace OniPlus.CycleCountdown
 		private GraphicRaycaster hudRaycaster;
 		private RectTransform capsuleRect;
 		private Image capsuleImage;
+		private RectTransform clockRect;
+		private Image clockImage;
+		private TextMeshProUGUI clockLabel;
+		private RectTransform taskStackRect;
 		private RectTransform dropdownRoot;
 		private RectTransform dropdownContent;
 		private TextMeshProUGUI dropdownHeader;
@@ -786,6 +790,10 @@ namespace OniPlus.CycleCountdown
 			dropdownHeader = null;
 			dropdownFooter = null;
 			capsuleImage = null;
+			clockRect = null;
+			clockImage = null;
+			clockLabel = null;
+			taskStackRect = null;
 			hudCanvas = null;
 			hudRaycaster = null;
 			hudRootRect = null;
@@ -1072,14 +1080,9 @@ namespace OniPlus.CycleCountdown
 				}
 				view.LeftColumnImage.color = CycleCountdownUiSupport.ToColor(
 					CycleCountdownHudPalette.CapsuleClockBackground(rgb), CycleCountdownHudPalette.CapsuleClockBackgroundAlpha);
-				if (i == 0)
-					view.LeftColumnLabel.color = CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.CapsuleClockForeground(), 1f);
-				else
-				{
-					view.LeftColumnLabel.text = row != null && !string.IsNullOrEmpty(row.LeftColumnText)
-						? row.LeftColumnText : "—";
-					view.LeftColumnLabel.color = CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.CapsuleClockForeground(), 1f);
-				}
+				view.LeftColumnLabel.text = row != null && !string.IsNullOrEmpty(row.LeftColumnText)
+					? row.LeftColumnText : "—";
+				view.LeftColumnLabel.color = CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.CapsuleClockForeground(), 1f);
 				CycleRgb badgeRgb = CycleCountdownHudPalette.CapsuleBadgeBackground(rgb, overdue, pulse);
 				view.BadgeImage.color = CycleCountdownUiSupport.ToColor(
 					badgeRgb, CycleCountdownHudPalette.CapsuleBadgeBackgroundAlpha);
@@ -1092,18 +1095,23 @@ namespace OniPlus.CycleCountdown
 			}
 			if (capsuleImage != null)
 				capsuleImage.color = new Color(0f, 0f, 0f, 0.001f);
+			if (clockImage != null)
+				clockImage.color = CycleCountdownUiSupport.ToColor(
+					CycleCountdownHudPalette.ClockBlockBackground(), CycleCountdownHudPalette.ClockBlockBackgroundAlpha);
+			if (clockLabel != null)
+				clockLabel.color = CycleCountdownUiSupport.ToColor(CycleCountdownHudPalette.ClockBlockForeground(), 1f);
 		}
 
 		private void UpdateClockLabel()
 		{
-			if (hudRows.Count == 0 || hudRows[0] == null || hudRows[0].LeftColumnLabel == null)
+			if (clockLabel == null)
 				return;
 			System.DateTime now = System.DateTime.Now;
 			int minuteKey = now.Hour * 60 + now.Minute;
 			if (minuteKey == lastClockMinuteKey)
 				return;
 			lastClockMinuteKey = minuteKey;
-			hudRows[0].LeftColumnLabel.text = CycleTaskCalculator.FormatCurrentTime24Hour(now);
+			clockLabel.text = CycleTaskCalculator.FormatCurrentTime24Hour(now);
 		}
 
 		private void EvaluateCycle(bool isInitialCheck)
@@ -1298,12 +1306,24 @@ namespace OniPlus.CycleCountdown
 			float capsuleHeight = CycleCountdownHudLayout.CapsuleStackHeight(hudRowData.Count);
 			if (Mathf.Abs(capsuleRect.sizeDelta.x - capsuleWidth) > 0.5f || Mathf.Abs(capsuleRect.sizeDelta.y - capsuleHeight) > 0.5f)
 				capsuleRect.sizeDelta = new Vector2(capsuleWidth, capsuleHeight);
+			float taskRowWidth = CycleCountdownHudLayout.CapsuleTaskRowWidth(canvasW);
+			if (clockRect != null)
+			{
+				clockRect.sizeDelta = new Vector2(CycleCountdownHudLayout.CapsuleClockWidth,
+					CycleCountdownHudLayout.CapsuleClockHeight(hudRowData.Count));
+				clockRect.anchoredPosition = Vector2.zero;
+			}
+			if (taskStackRect != null)
+			{
+				taskStackRect.sizeDelta = new Vector2(taskRowWidth, capsuleHeight);
+				taskStackRect.anchoredPosition = new Vector2(CycleCountdownHudLayout.CapsuleTaskStackLeftOffset, 0f);
+			}
 			for (int i = 0; i < hudRows.Count; i++)
 			{
 				HudRowView view = hudRows[i];
 				if (view == null || view.Row == null)
 					continue;
-				view.Row.sizeDelta = new Vector2(capsuleWidth, CycleCountdownHudLayout.CapsuleHeight);
+				view.Row.sizeDelta = new Vector2(taskRowWidth, CycleCountdownHudLayout.CapsuleHeight);
 				view.Row.anchoredPosition = new Vector2(0f, -CycleCountdownHudLayout.CapsuleRowTopOffset(i));
 				bool active = CycleCountdownRuntimeSafety.IsCapsuleRowActive(i, hudRowData.Count, hudRows.Count);
 				if (view.Row.gameObject.activeSelf != active)

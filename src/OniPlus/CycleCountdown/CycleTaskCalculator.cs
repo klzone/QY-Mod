@@ -374,10 +374,7 @@ namespace OniPlus.CycleCountdown
 		{
 			if (row == null || row.Display == null || row.Display.Task == null)
 				return "无待办";
-			string title = string.IsNullOrEmpty(row.Display.Task.Title) ? "无待办" : row.Display.Task.Title;
-			if (enabledTemplateCount > 1 && row.RowIndex == 0 && !string.IsNullOrEmpty(row.ShortName))
-				return row.ShortName + "·" + title;
-			return title;
+			return string.IsNullOrEmpty(row.Display.Task.Title) ? "无待办" : row.Display.Task.Title;
 		}
 
 		internal static List<CycleTemplateTaskDisplay> CollectOverdueTemplateTasks(CycleTaskConfig config, int displayCycle)
@@ -539,6 +536,48 @@ namespace OniPlus.CycleCountdown
 			if (display.IsOverdue)
 				return "到期 0";
 			return "剩 " + display.Remaining + " 周期";
+		}
+
+		internal static int OriginalTargetCycle(CycleTaskItem task)
+		{
+			if (task == null)
+				return 0;
+			return task.OriginalTargetCycle > 0 ? task.OriginalTargetCycle : task.TargetCycle;
+		}
+
+		/// <summary>
+		/// Full recap copy for a completed task in the settings task list.
+		/// Legacy records without a recorded completion cycle degrade gracefully.
+		/// </summary>
+		internal static string BuildCompletedSummary(CycleTaskItem task)
+		{
+			if (task == null || task.Status != CycleTaskStatus.Completed)
+				return "已完成";
+			int snoozes = Math.Max(0, task.SnoozeCount);
+			if (!task.CompletedAtCycle.HasValue || task.CompletedAtCycle.Value <= 0)
+				return snoozes > 0 ? "已完成（延期" + snoozes.ToString(CultureInfo.InvariantCulture) + "次）" : "已完成";
+			string actual = task.CompletedAtCycle.Value.ToString(CultureInfo.InvariantCulture);
+			string original = OriginalTargetCycle(task).ToString(CultureInfo.InvariantCulture);
+			string recap = "已完成 · 实际第" + actual + "周期（原定" + original;
+			if (snoozes > 0)
+				recap += " / 延期" + snoozes.ToString(CultureInfo.InvariantCulture) + "次";
+			return recap + "）";
+		}
+
+		/// <summary>
+		/// Compact single-line recap for the hover dropdown metadata column.
+		/// </summary>
+		internal static string BuildCompletedCompactSummary(CycleTaskItem task)
+		{
+			if (task == null || task.Status != CycleTaskStatus.Completed)
+				return "已完成";
+			int snoozes = Math.Max(0, task.SnoozeCount);
+			if (!task.CompletedAtCycle.HasValue || task.CompletedAtCycle.Value <= 0)
+				return snoozes > 0 ? "已完成 · 延" + snoozes.ToString(CultureInfo.InvariantCulture) + "次" : "已完成";
+			string actual = task.CompletedAtCycle.Value.ToString(CultureInfo.InvariantCulture);
+			if (snoozes > 0)
+				return "第" + actual + "完 · 延" + snoozes.ToString(CultureInfo.InvariantCulture) + "次";
+			return "第" + actual + "周期完";
 		}
 	}
 

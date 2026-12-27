@@ -418,6 +418,12 @@ namespace OniPlus.Tests
 			Assert.Equal(CycleTaskStatus.Skipped, snoozed.Status);
 			Assert.True(store.RestorePending(firstId));
 			Assert.Equal(CycleTaskStatus.Pending, snoozed.Status);
+			Assert.Null(snoozed.CompletedAtCycle);
+			Assert.Equal(0, snoozed.SnoozeCount);
+			Assert.Equal(10, snoozed.TargetCycle);
+			Assert.Equal(10, snoozed.OriginalTargetCycle);
+			Assert.Equal(0, snoozed.Span);
+			Assert.Equal(0, snoozed.SpanStartCycle);
 			Assert.True(store.MarkCompleted(firstId));
 			Assert.Equal(CycleTaskStatus.Completed, snoozed.Status);
 
@@ -427,10 +433,112 @@ namespace OniPlus.Tests
 
 			CycleTaskStore loaded = CycleTaskStore.LoadFrom(configPath);
 			Assert.Equal(CycleTaskStatus.Completed, loaded.Config.ActiveTasks[0].Status);
-			Assert.Equal(25, loaded.Config.ActiveTasks[0].TargetCycle);
-			Assert.Equal(2, loaded.Config.ActiveTasks[0].SnoozeCount);
-			Assert.Equal(5, loaded.Config.ActiveTasks[0].Span);
-			Assert.Equal(20, loaded.Config.ActiveTasks[0].SpanStartCycle);
+			Assert.Equal(10, loaded.Config.ActiveTasks[0].TargetCycle);
+			Assert.Equal(10, loaded.Config.ActiveTasks[0].OriginalTargetCycle);
+			Assert.Equal(0, loaded.Config.ActiveTasks[0].SnoozeCount);
+			Assert.Equal(0, loaded.Config.ActiveTasks[0].Span);
+			Assert.Equal(0, loaded.Config.ActiveTasks[0].SpanStartCycle);
+			Assert.Null(loaded.Config.ActiveTasks[0].CompletedAtCycle);
+		}
+
+		[Fact]
+		public void CompletedAtCycle_PersistsAndReloads_WithNullFallbackWhenClockMissing()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.SetTemplateEnabled(CycleTaskDefaults.CompactTemplateId, true));
+			string firstId = store.Config.ActiveTasks[0].Id;
+			string secondId = store.Config.ActiveTasks[1].Id;
+			string compactTaskId = store.Config.FindRun(CycleTaskDefaults.CompactTemplateId)[2].Id;
+			Assert.True(store.SnoozeTask(firstId, 12));
+			Assert.True(store.MarkCompleted(firstId, 138));
+			CycleTaskItem completed = store.Config.ActiveTasks[0];
+			Assert.Equal(CycleTaskStatus.Completed, completed.Status);
+			Assert.Equal(138, completed.CompletedAtCycle);
+			Assert.Equal(10, completed.OriginalTargetCycle);
+			Assert.Equal(1, completed.SnoozeCount);
+			Assert.Equal(17, completed.TargetCycle);
+
+			Assert.True(store.MarkCompleted(secondId, (int?)null));
+			Assert.Null(store.Config.ActiveTasks[1].CompletedAtCycle);
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.CompactTemplateId, compactTaskId, 128));
+			Assert.Equal(128, store.Config.FindRun(CycleTaskDefaults.CompactTemplateId)[2].CompletedAtCycle);
+			Assert.Null(store.Config.ActiveTasks[2].CompletedAtCycle);
+
+			JObject audit = JObject.Parse(File.ReadAllText(configPath));
+			JArray activeTasks = (JArray)audit["active_tasks"];
+			Assert.Equal(138, (int)activeTasks[0]["completed_at_cycle"]);
+			Assert.Equal(10, (int)activeTasks[0]["original_target_cycle"]);
+			Assert.Equal(1, (int)activeTasks[0]["snooze_count"]);
+			Assert.Equal(JTokenType.Null, activeTasks[1]["completed_at_cycle"].Type);
+			Assert.Equal(JTokenType.Null, activeTasks[2]["completed_at_cycle"].Type);
+			Assert.Equal(128, (int)audit["template_runs"][CycleTaskDefaults.CompactTemplateId][2]["completed_at_cycle"]);
+
+			CycleTaskStore reloaded = CycleTaskStore.LoadFrom(configPath);
+			Assert.Equal(138, reloaded.Config.ActiveTasks[0].CompletedAtCycle);
+			Assert.Equal(10, reloaded.Config.ActiveTasks[0].OriginalTargetCycle);
+			Assert.Equal(1, reloaded.Config.ActiveTasks[0].SnoozeCount);
+			Assert.Equal(17, reloaded.Config.ActiveTasks[0].TargetCycle);
+			Assert.Null(reloaded.Config.ActiveTasks[1].CompletedAtCycle);
+			Assert.Null(reloaded.Config.ActiveTasks[2].CompletedAtCycle);
+			Assert.Equal(128, reloaded.Config.FindRun(CycleTaskDefaults.CompactTemplateId)[2].CompletedAtCycle);
+		}
+
+		[Fact]
+		public void ResetAndRestore_ClearCompletedAtCycleAndSnooze_AndRestoreOriginalTarget()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.SetTemplateEnabled(CycleTaskDefaults.CompactTemplateId, true));
+			List<CycleTaskItem> standardRun = store.Config.FindRun(CycleTaskDefaults.StandardTemplateId);
+			List<CycleTaskItem> compactRun = store.Config.FindRun(CycleTaskDefaults.CompactTemplateId);
+			Assert.True(store.SnoozeTask(CycleTaskDefaults.StandardTemplateId, standardRun[0].Id, 15));
+			Assert.Equal(20, standardRun[0].TargetCycle);
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.StandardTemplateId, standardRun[0].Id, 142));
+			Assert.True(store.SnoozeTask(CycleTaskDefaults.CompactTemplateId, compactRun[2].Id, 20));
+			Assert.Equal(65, compactRun[2].TargetCycle);
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.CompactTemplateId, compactRun[2].Id, 141));
+			Assert.Equal(141, compactRun[2].CompletedAtCycle);
+
+			Assert.True(store.RestorePending(CycleTaskDefaults.StandardTemplateId, standardRun[0].Id));
+			Assert.Equal(CycleTaskStatus.Pending, standardRun[0].Status);
+			Assert.Null(standardRun[0].CompletedAtCycle);
+			Assert.Equal(0, standardRun[0].SnoozeCount);
+			Assert.Equal(10, standardRun[0].TargetCycle);
+			Assert.Equal(10, standardRun[0].OriginalTargetCycle);
+			Assert.Equal(0, standardRun[0].Span);
+			Assert.Equal(0, standardRun[0].SpanStartCycle);
+
+			Assert.True(store.SnoozeTask(CycleTaskDefaults.StandardTemplateId, standardRun[0].Id, 15));
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.StandardTemplateId, standardRun[0].Id, 143));
+			Assert.True(store.ResetAllProgress());
+			Assert.All(standardRun, t =>
+			{
+				Assert.Equal(CycleTaskStatus.Pending, t.Status);
+				Assert.Null(t.CompletedAtCycle);
+				Assert.Equal(0, t.SnoozeCount);
+				Assert.Equal(0, t.Span);
+				Assert.Equal(0, t.SpanStartCycle);
+			});
+			Assert.Equal(10, standardRun[0].TargetCycle);
+			Assert.Equal(141, compactRun[2].CompletedAtCycle);
+
+			Assert.True(store.ResetAllEnabledProgress());
+			Assert.Null(compactRun[2].CompletedAtCycle);
+			Assert.Equal(0, compactRun[2].SnoozeCount);
+			Assert.Equal(60, compactRun[2].TargetCycle);
+			Assert.Equal(60, compactRun[2].OriginalTargetCycle);
+			Assert.Equal(0, compactRun[2].Span);
+			Assert.Equal(0, compactRun[2].SpanStartCycle);
+
+			Assert.True(store.AddTask(CycleTaskDefaults.CompactTemplateId, 110, CycleTaskDefaults.ExplorationCategoryId, "临时任务", ""));
+			CycleTaskItem temporary = compactRun.Find(t => t.Title == "临时任务");
+			Assert.True(store.SnoozeTask(CycleTaskDefaults.CompactTemplateId, temporary.Id, 120));
+			Assert.True(store.MarkCompleted(CycleTaskDefaults.CompactTemplateId, temporary.Id, 150));
+			Assert.True(store.SwitchTemplate(CycleTaskDefaults.CompactTemplateId));
+			Assert.True(store.ResetCurrentTemplateProgress());
+			Assert.Equal(CycleTaskStatus.Pending, temporary.Status);
+			Assert.Null(temporary.CompletedAtCycle);
+			Assert.Equal(0, temporary.SnoozeCount);
+			Assert.Equal(110, temporary.TargetCycle);
 		}
 
 		[Fact]
@@ -515,6 +623,8 @@ namespace OniPlus.Tests
 			Assert.NotNull(run);
 			Assert.Equal(2, run.Count);
 			Assert.Equal(20, run[0].TargetCycle);
+			Assert.Equal(15, run[0].OriginalTargetCycle);
+			Assert.Null(run[0].CompletedAtCycle);
 			Assert.Equal(CycleTaskStatus.Pending, run[0].Status);
 			Assert.Equal(15, run[0].SpanStartCycle);
 			Assert.Equal(5, run[0].Span);
@@ -522,6 +632,8 @@ namespace OniPlus.Tests
 			Assert.Equal("旧版延迟进度", run[0].Note);
 			Assert.Equal(CycleTaskStatus.Completed, run[1].Status);
 			Assert.Equal(0, run[1].SnoozeCount);
+			Assert.Equal(35, run[1].OriginalTargetCycle);
+			Assert.Null(run[1].CompletedAtCycle);
 
 			Assert.True(store.Save());
 			string saved = File.ReadAllText(configPath);
@@ -531,6 +643,9 @@ namespace OniPlus.Tests
 			Assert.IsType<JArray>(savedRoot["template_runs"][CycleTaskDefaults.CompactTemplateId]);
 			Assert.IsType<JArray>(savedRoot["active_tasks"]);
 			Assert.Equal(2, ((JArray)savedRoot["active_tasks"]).Count);
+			Assert.Equal(15, (int)savedRoot["active_tasks"][0]["original_target_cycle"]);
+			Assert.Equal(JTokenType.Null, savedRoot["active_tasks"][0]["completed_at_cycle"].Type);
+			Assert.Equal(JTokenType.Null, savedRoot["active_tasks"][1]["completed_at_cycle"].Type);
 
 			CycleTaskStore reloaded = CycleTaskStore.LoadFrom(configPath);
 			Assert.Equal(new[] { CycleTaskDefaults.CompactTemplateId }, reloaded.Config.EnabledTemplateIds.ToArray());

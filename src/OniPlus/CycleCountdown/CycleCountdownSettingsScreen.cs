@@ -781,7 +781,10 @@ namespace OniPlus.CycleCountdown
 			string label;
 			if (status == CycleTaskStatus.Completed)
 			{
-				ok = store.MarkCompleted(taskId);
+				int displayCycle;
+				int? completedAtCycle = CycleCountdownUiSupport.TryGetDisplayCycle(out displayCycle)
+					? (int?)displayCycle : null;
+				ok = store.MarkCompleted(taskId, completedAtCycle);
 				label = "完成";
 			}
 			else if (status == CycleTaskStatus.Skipped)

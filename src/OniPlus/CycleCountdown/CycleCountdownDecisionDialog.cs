@@ -408,8 +408,13 @@ namespace OniPlus.CycleCountdown
 				switch (action)
 				{
 					case DecisionAction.Complete:
-						ok = store.MarkCompleted(templateId, taskId);
+					{
+						int displayCycle;
+						int? completedAtCycle = CycleCountdownUiSupport.TryGetDisplayCycle(out displayCycle)
+							? (int?)displayCycle : null;
+						ok = store.MarkCompleted(templateId, taskId, completedAtCycle);
 						break;
+					}
 					case DecisionAction.Skip:
 						ok = store.MarkSkipped(templateId, taskId);
 						break;

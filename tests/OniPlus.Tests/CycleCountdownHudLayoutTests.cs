@@ -15,7 +15,8 @@ namespace OniPlus.Tests
 		{
 			CycleHudSize capsule = CycleCountdownHudLayout.CapsuleSize(1920f);
 			Assert.Equal(322f, CycleCountdownHudLayout.CapsuleMaxWidth, 3);
-			Assert.Equal(CycleCountdownHudLayout.CapsuleMaxWidth, capsule.Width, 3);
+			Assert.Equal(396f, CycleCountdownHudLayout.CapsuleTotalMaxWidth, 3);
+			Assert.Equal(CycleCountdownHudLayout.CapsuleTotalMaxWidth, capsule.Width, 3);
 			Assert.Equal(CycleCountdownHudLayout.CapsuleHeight, capsule.Height, 3);
 			Assert.Equal(26f, capsule.Height, 3);
 			Assert.InRange(CycleCountdownHudLayout.CapsuleClockVerticalInset, 0f, 1f);
@@ -23,19 +24,24 @@ namespace OniPlus.Tests
 
 			CycleHudSize clock = CycleCountdownHudLayout.CapsuleClockTextSize();
 			CycleHudSize badge = CycleCountdownHudLayout.CapsuleBadgeTextSize();
-			CycleHudSize title = CycleCountdownHudLayout.CapsuleTitleSize(capsule.Width);
-			Assert.Equal(44f, clock.Width, 3);
-			Assert.Equal(24f, clock.Height, 3);
+			CycleHudSize title = CycleCountdownHudLayout.CapsuleTitleSize(
+				CycleCountdownHudLayout.CapsuleTaskRowWidth(1920f));
+			Assert.Equal(66f, clock.Width, 3);
+			Assert.Equal(28f, clock.Height, 3);
 			Assert.Equal(74f, badge.Width, 3);
 			Assert.Equal(24f, badge.Height, 3);
 			Assert.Equal(182f, title.Width, 3);
 			Assert.Equal(24f, title.Height, 3);
+			Assert.InRange(CycleCountdownHudLayout.CapsuleClockFontSize, 15, 16);
+			Assert.InRange(CycleCountdownHudLayout.CapsuleClockWidth, 68f, 72f);
 			Assert.True(clock.Width > 0f && clock.Height > 0f);
 			Assert.True(badge.Width > 0f && badge.Height > 0f);
 			Assert.True(title.Width > 0f && title.Height > 0f);
 			Assert.True(title.Width >= 120f);
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(
 				CycleCountdownHudLayout.CapsuleClockFontSize, clock.Height));
+			Assert.True(CycleCountdownHudLayout.FitsSingleLineText("23:59",
+				CycleCountdownHudLayout.CapsuleClockFontSize, clock.Width, clock.Height));
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(
 				CycleCountdownHudLayout.CapsuleCountdownFontSize, badge.Height));
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(
@@ -43,18 +49,24 @@ namespace OniPlus.Tests
 
 			float clockLeft = CycleCountdownHudLayout.CapsuleClockLeftOffset();
 			float clockRight = clockLeft + CycleCountdownHudLayout.CapsuleClockSize().Width;
+			float stackLeft = CycleCountdownHudLayout.CapsuleTaskStackLeftOffset;
+			float templateLeft = CycleCountdownHudLayout.CapsuleTemplateNameLeftOffset();
+			float templateRight = templateLeft + CycleCountdownHudLayout.CapsuleTemplateNameSize().Width;
 			float badgeLeft = CycleCountdownHudLayout.CapsuleBadgeLeftOffset();
 			float badgeRight = badgeLeft + CycleCountdownHudLayout.CapsuleBadgeSize().Width;
 			float titleLeft = CycleCountdownHudLayout.CapsuleTitleLeftOffset();
 			float titleRight = titleLeft + title.Width;
-			Assert.True(clockLeft >= CycleCountdownHudLayout.CapsuleInnerPadding - 0.001f);
-			Assert.True(clockRight <= badgeLeft + 0.001f);
+			Assert.Equal(0f, clockLeft, 3);
+			Assert.True(clockRight + CycleCountdownHudLayout.CapsuleClockGap <= stackLeft + 0.001f);
+			Assert.True(templateLeft >= CycleCountdownHudLayout.CapsuleInnerPadding - 0.001f);
+			Assert.True(templateRight <= badgeLeft + 0.001f);
 			Assert.True(badgeRight <= titleLeft + 0.001f);
-			Assert.True(titleRight + CycleCountdownHudLayout.CapsuleInnerPadding <= capsule.Width + 0.001f);
+			Assert.True(titleRight + CycleCountdownHudLayout.CapsuleInnerPadding <= stackLeft + CycleCountdownHudLayout.CapsuleMaxWidth + 0.001f);
 
 			CycleHudSize narrow = CycleCountdownHudLayout.CapsuleSize(200f);
-			Assert.Equal(CycleCountdownHudLayout.CapsuleMinWidth, narrow.Width, 3);
-			CycleHudSize narrowTitle = CycleCountdownHudLayout.CapsuleTitleSize(narrow.Width);
+			Assert.Equal(CycleCountdownHudLayout.CapsuleMinTotalWidth, narrow.Width, 3);
+			CycleHudSize narrowTitle = CycleCountdownHudLayout.CapsuleTitleSize(
+				CycleCountdownHudLayout.CapsuleTaskRowWidth(200f));
 			Assert.True(narrowTitle.Width > 0f);
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(
 				CycleCountdownHudLayout.CapsuleTitleFontSize, narrowTitle.Height));
@@ -285,7 +297,7 @@ namespace OniPlus.Tests
 		}
 
 		[Fact]
-		public void CapsuleStack_UsesFixedRowGeometry_WithTemplateColumnSharingClockGeometry()
+		public void CapsuleStack_UsesFixedRowGeometry_WithIndependentClockAndUnifiedTemplateColumn()
 		{
 			Assert.Equal(3f, CycleCountdownHudLayout.CapsuleRowSpacing, 3);
 			Assert.Equal(5, CycleCountdownHudLayout.CapsuleMaxVisibleRows);
@@ -303,7 +315,7 @@ namespace OniPlus.Tests
 			for (int rowCount = 0; rowCount <= 8; rowCount++)
 			{
 				CycleHudSize stack = CycleCountdownHudLayout.CapsuleStackSize(1920f, rowCount);
-				Assert.Equal(322f, stack.Width, 3);
+				Assert.Equal(396f, stack.Width, 3);
 				Assert.Equal(CycleCountdownHudLayout.CapsuleStackHeight(rowCount), stack.Height, 3);
 				Assert.True(stack.Height >= 26f);
 				Assert.True(stack.Height <= 142f);
@@ -314,16 +326,30 @@ namespace OniPlus.Tests
 			}
 
 			float clockLeft = CycleCountdownHudLayout.CapsuleClockLeftOffset();
-			float clockRight = clockLeft + CycleCountdownHudLayout.CapsuleClockSize().Width;
+			CycleHudSize clockSize = CycleCountdownHudLayout.CapsuleClockSize();
+			float clockRight = clockLeft + clockSize.Width;
+			float stackLeft = CycleCountdownHudLayout.CapsuleTaskStackLeftOffset;
+			float templateLeft = CycleCountdownHudLayout.CapsuleTemplateNameLeftOffset();
+			float templateRight = templateLeft + CycleCountdownHudLayout.CapsuleTemplateNameSize().Width;
 			float badgeLeft = CycleCountdownHudLayout.CapsuleBadgeLeftOffset();
 			float badgeRight = badgeLeft + CycleCountdownHudLayout.CapsuleBadgeSize().Width;
 			float titleLeft = CycleCountdownHudLayout.CapsuleTitleLeftOffset();
 			CycleHudSize title = CycleCountdownHudLayout.CapsuleTitleSize(322f);
-			Assert.Equal(3f, clockLeft, 3);
-			Assert.Equal(48f, CycleCountdownHudLayout.CapsuleClockSize().Width, 3);
-			Assert.Equal(51f, clockRight, 3);
+			Assert.Equal(0f, clockLeft, 3);
+			Assert.Equal(70f, clockSize.Width, 3);
+			Assert.Equal(70f, clockRight, 3);
+			Assert.Equal(74f, stackLeft, 3);
+			Assert.Equal(clockRight + 4f, stackLeft, 3);
+			Assert.True(clockRight <= stackLeft);
+			Assert.Equal(30f, clockSize.Height, 3);
+			Assert.Equal(30f, CycleCountdownHudLayout.CapsuleClockHeight(1), 3);
+			Assert.Equal(55f, CycleCountdownHudLayout.CapsuleClockHeight(2), 3);
+			Assert.Equal(142f, CycleCountdownHudLayout.CapsuleClockHeight(5), 3);
+			Assert.Equal(3f, templateLeft, 3);
+			Assert.Equal(48f, CycleCountdownHudLayout.CapsuleTemplateNameSize().Width, 3);
+			Assert.Equal(51f, templateRight, 3);
 			Assert.Equal(55f, badgeLeft, 3);
-			Assert.Equal(clockRight + 4f, badgeLeft, 3);
+			Assert.Equal(templateRight + 4f, badgeLeft, 3);
 			Assert.Equal(78f, CycleCountdownHudLayout.CapsuleBadgeSize().Width, 3);
 			Assert.Equal(133f, badgeRight, 3);
 			Assert.Equal(137f, titleLeft, 3);
@@ -331,14 +357,18 @@ namespace OniPlus.Tests
 			Assert.Equal(182f, title.Width, 3);
 			Assert.Equal(319f, titleLeft + title.Width, 3);
 			Assert.True(titleLeft + title.Width + CycleCountdownHudLayout.CapsuleInnerPadding <= 322f + 0.001f);
-			Assert.True(clockRight < badgeLeft && badgeRight < titleLeft);
+			Assert.True(clockRight < stackLeft + badgeLeft && stackLeft + badgeRight < stackLeft + titleLeft);
+			Assert.Equal(CycleCountdownHudLayout.CapsuleTotalMaxWidth, stackLeft + 322f, 3);
 
-			Assert.Equal(24f, CycleCountdownHudLayout.CapsuleClockTextSize().Height, 3);
+			Assert.Equal(28f, CycleCountdownHudLayout.CapsuleClockTextSize().Height, 3);
+			Assert.Equal(140f, CycleCountdownHudLayout.CapsuleClockTextSize(5).Height, 3);
+			Assert.Equal(44f, CycleCountdownHudLayout.CapsuleTemplateNameTextSize().Width, 3);
 			Assert.Equal(24f, CycleCountdownHudLayout.CapsuleBadgeTextSize().Height, 3);
 			Assert.Equal(24f, title.Height, 3);
 			Assert.InRange(CycleCountdownHudLayout.CapsuleTemplateNameFontSize, 10, 11);
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleTemplateNameFontSize, 24f));
-			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleClockFontSize, 24f));
+			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleClockFontSize,
+				CycleCountdownHudLayout.CapsuleClockTextSize().Height));
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleCountdownFontSize, 24f));
 			Assert.True(CycleCountdownHudLayout.HasRoomForSingleLine(CycleCountdownHudLayout.CapsuleTitleFontSize, 24f));
 		}
@@ -404,6 +434,96 @@ namespace OniPlus.Tests
 			float above = CycleCountdownHudLayout.DropdownAboveY(100f, dropdownHeight, 4f);
 			Assert.Equal(104f, above, 3);
 			Assert.Equal(310f, CycleCountdownHudLayout.DropdownWidth(1920f), 3);
+		}
+
+		[Fact]
+		public void IndependentClockBlock_MeetsContrast_AndAllRowsShowShortNames()
+		{
+			CycleRgb[] scenes = { SceneBlack, SceneWhite, new CycleRgb(0.45f, 0.45f, 0.45f) };
+			foreach (CycleRgb scene in scenes)
+			{
+				CycleRgb clockBackground = CycleCountdownHudPalette.EffectiveClockBlock(scene);
+				float contrast = CycleCountdownHudPalette.ContrastRatio(
+					CycleCountdownHudPalette.ClockBlockForeground(), clockBackground);
+				Assert.True(contrast >= CycleCountdownHudPalette.MinimumTextContrast,
+					$"Clock block contrast {contrast:0.00} below minimum for scene {scene.ToHex()}.");
+			}
+			CycleRgb neutralCapsule = CycleCountdownHudPalette.EffectiveCapsule(CycleTaskCalculator.NeutralColor, SceneBlack);
+			Assert.NotEqual(CycleCountdownHudPalette.EffectiveCapsuleClock(CycleTaskCalculator.NeutralColor, neutralCapsule),
+				CycleCountdownHudPalette.EffectiveClockBlock(SceneBlack));
+
+			CycleTaskConfig single = CycleTaskDefaults.CreateDefaultConfig();
+			List<CycleHudRow> singleRows = CycleTaskCalculator.BuildHudRows(single, 4);
+			Assert.True(singleRows.Count >= 2);
+			Assert.Equal("生存基建", singleRows[0].LeftColumnText);
+			Assert.Equal("能源工业", singleRows[1].LeftColumnText);
+			Assert.Equal(singleRows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(singleRows[0], 1));
+
+			CycleTaskConfig multi = CycleTaskDefaults.CreateDefaultConfig();
+			multi.FindTemplate(CycleTaskDefaults.StandardTemplateId).Name = "主星任务";
+			CycleTemplate compact = multi.FindTemplate(CycleTaskDefaults.CompactTemplateId);
+			compact.Name = "副星任务";
+			multi.EnabledTemplateIds.Add(CycleTaskDefaults.CompactTemplateId);
+			var compactRun = new List<CycleTaskItem>();
+			foreach (CycleTaskItem task in compact.Tasks)
+				compactRun.Add(task.Clone());
+			multi.TemplateRuns[CycleTaskDefaults.CompactTemplateId] = compactRun;
+			List<CycleHudRow> multiRows = CycleTaskCalculator.BuildHudRows(multi, 4);
+			Assert.True(multiRows.Count >= 2);
+			Assert.Equal("主星", multiRows[0].LeftColumnText);
+			Assert.Equal("副星", multiRows[1].LeftColumnText);
+			Assert.Equal(multiRows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(multiRows[0], 2));
+			Assert.DoesNotContain("00:00", multiRows[0].LeftColumnText, StringComparison.Ordinal);
+		}
+
+		[Fact]
+		public void CompletedDropdownMeta_FitsSingleLineIn310WidthAnd20Height()
+		{
+			Assert.Equal(310f, CycleCountdownHudLayout.DropdownWidth(1920f), 3);
+			Assert.Equal(20f, CycleCountdownHudLayout.DropdownMetaHeight, 3);
+			float textWidth = CycleCountdownHudLayout.DropdownTextBlockWidth(CycleCountdownHudLayout.DropdownMaxWidth);
+			Assert.Equal(201f, textWidth, 3);
+			float textHeight = CycleCountdownHudLayout.DropdownMetaHeight;
+			int fontSize = CycleCountdownHudLayout.DropdownMetaFontSize;
+
+			var snoozed = new CycleTaskItem
+			{
+				Status = CycleTaskStatus.Completed,
+				OriginalTargetCycle = 130,
+				TargetCycle = 135,
+				CompletedAtCycle = 138,
+				SnoozeCount = 2
+			};
+			Assert.Equal("第138完 · 延2次", CycleTaskCalculator.BuildCompletedCompactSummary(snoozed));
+			Assert.True(CycleCountdownHudLayout.FitsSingleLineText("生存 · " + CycleTaskCalculator.BuildCompletedCompactSummary(snoozed),
+				fontSize, textWidth, textHeight));
+			Assert.True(CycleCountdownHudLayout.FitsSingleLineText("主星 · 生存 · " + CycleTaskCalculator.BuildCompletedCompactSummary(snoozed),
+				fontSize, textWidth, textHeight));
+
+			var onTime = new CycleTaskItem
+			{
+				Status = CycleTaskStatus.Completed,
+				OriginalTargetCycle = 130,
+				TargetCycle = 130,
+				CompletedAtCycle = 128
+			};
+			Assert.Equal("第128周期完", CycleTaskCalculator.BuildCompletedCompactSummary(onTime));
+			Assert.True(CycleCountdownHudLayout.FitsSingleLineText("主星 · 探索火箭 · " + CycleTaskCalculator.BuildCompletedCompactSummary(onTime),
+				fontSize, textWidth, textHeight));
+
+			var legacySnoozed = new CycleTaskItem
+			{
+				Status = CycleTaskStatus.Completed,
+				OriginalTargetCycle = 130,
+				TargetCycle = 135,
+				SnoozeCount = 2
+			};
+			Assert.Equal("已完成 · 延2次", CycleTaskCalculator.BuildCompletedCompactSummary(legacySnoozed));
+			Assert.True(CycleCountdownHudLayout.FitsSingleLineText("主星 · 生存基建 · " + CycleTaskCalculator.BuildCompletedCompactSummary(legacySnoozed),
+				fontSize, textWidth, textHeight));
+			var legacy = new CycleTaskItem { Status = CycleTaskStatus.Completed, TargetCycle = 35 };
+			Assert.Equal("已完成", CycleTaskCalculator.BuildCompletedCompactSummary(legacy));
+			Assert.True(CycleCountdownHudLayout.FitsSingleLineText("能源工业 · 已完成", fontSize, textWidth, textHeight));
 		}
 
 		private static List<CycleRgb> CapsuleColors()

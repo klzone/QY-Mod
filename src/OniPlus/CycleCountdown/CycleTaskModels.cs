@@ -155,6 +155,8 @@ namespace OniPlus.CycleCountdown
 		public int SpanStartCycle;
 		public int Span;
 		public int SnoozeCount;
+		public int OriginalTargetCycle;
+		public int? CompletedAtCycle;
 
 		public bool IsSnoozed => SnoozeCount > 0;
 
@@ -171,7 +173,9 @@ namespace OniPlus.CycleCountdown
 				CreatedOrder = CreatedOrder,
 				SpanStartCycle = SpanStartCycle,
 				Span = Span,
-				SnoozeCount = SnoozeCount
+				SnoozeCount = SnoozeCount,
+				OriginalTargetCycle = OriginalTargetCycle,
+				CompletedAtCycle = CompletedAtCycle
 			};
 		}
 
@@ -188,7 +192,9 @@ namespace OniPlus.CycleCountdown
 				CreatedOrder = CreatedOrder,
 				SpanStartCycle = 0,
 				Span = 0,
-				SnoozeCount = 0
+				SnoozeCount = 0,
+				OriginalTargetCycle = TargetCycle,
+				CompletedAtCycle = null
 			};
 		}
 	}
@@ -531,7 +537,9 @@ namespace OniPlus.CycleCountdown
 				CreatedOrder = createdOrder,
 				SpanStartCycle = 0,
 				Span = 0,
-				SnoozeCount = 0
+				SnoozeCount = 0,
+				OriginalTargetCycle = targetCycle,
+				CompletedAtCycle = null
 			};
 		}
 	}

@@ -277,7 +277,7 @@ namespace OniPlus.CycleCountdown
 					var taskIds = new HashSet<string>(StringComparer.Ordinal);
 					foreach (JToken taskToken in taskTokens)
 					{
-						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, taskIds, false, false, ref taskOrderFloor);
+						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, taskIds, false, false, 0, ref taskOrderFloor);
 						if (task != null)
 							template.Tasks.Add(task);
 					}
@@ -335,7 +335,8 @@ namespace OniPlus.CycleCountdown
 					var run = new List<CycleTaskItem>();
 					foreach (JToken taskToken in runTokens)
 					{
-						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, runIds, true, true, ref taskOrderFloor);
+						int originalFallback = FindTemplateTaskTarget(result.FindTemplate(runTemplateId), taskToken as JObject);
+						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, runIds, true, true, originalFallback, ref taskOrderFloor);
 						if (task != null)
 							run.Add(task);
 					}
@@ -359,7 +360,8 @@ namespace OniPlus.CycleCountdown
 				{
 					foreach (JToken taskToken in activeTasksToken)
 					{
-						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, activeIds, true, true, ref taskOrderFloor);
+						int originalFallback = FindTemplateTaskTarget(activeTemplate, taskToken as JObject);
+						CycleTaskItem task = ReadTask(taskToken as JObject, knownCategoryIds, activeIds, true, true, originalFallback, ref taskOrderFloor);
 						if (task != null)
 							activeRun.Add(task);
 					}
@@ -403,8 +405,23 @@ namespace OniPlus.CycleCountdown
 			}
 		}
 
+		private static int FindTemplateTaskTarget(CycleTemplate template, JObject token)
+		{
+			if (template == null || token == null)
+				return 0;
+			string id = ReadTrimmedString(token, "id");
+			if (id.Length == 0)
+				return 0;
+			for (int i = 0; i < template.Tasks.Count; i++)
+			{
+				if (string.Equals(template.Tasks[i].Id, id, StringComparison.Ordinal))
+					return template.Tasks[i].TargetCycle;
+			}
+			return 0;
+		}
+
 		private static CycleTaskItem ReadTask(JObject item, HashSet<string> knownCategoryIds, HashSet<string> seenIds,
-			bool allowRuntimeFields, bool requireTitleAndTarget, ref int taskOrderFloor)
+			bool allowRuntimeFields, bool requireTitleAndTarget, int originalTargetFallback, ref int taskOrderFloor)
 		{
 			if (item == null)
 				return null;
@@ -426,10 +443,15 @@ namespace OniPlus.CycleCountdown
 				createdOrder = taskOrderFloor;
 			if (createdOrder >= taskOrderFloor)
 				taskOrderFloor = createdOrder + 1;
+			int originalTargetCycle = originalTargetFallback > 0 ? originalTargetFallback : targetCycle;
+			JToken originalToken = item["original_target_cycle"];
+			if (originalToken != null && originalToken.Type == JTokenType.Integer && originalToken.Value<int>() > 0)
+				originalTargetCycle = originalToken.Value<int>();
 			var task = new CycleTaskItem
 			{
 				Id = id,
 				TargetCycle = targetCycle,
+				OriginalTargetCycle = originalTargetCycle,
 				CategoryId = categoryId,
 				Title = title,
 				Note = ReadTrimmedString(item, "note"),
@@ -442,6 +464,9 @@ namespace OniPlus.CycleCountdown
 				task.Status = status == (int)CycleTaskStatus.Completed ? CycleTaskStatus.Completed
 					: status == (int)CycleTaskStatus.Skipped ? CycleTaskStatus.Skipped : CycleTaskStatus.Pending;
 				task.SnoozeCount = Math.Max(0, GetInt(item, "snooze_count", 0));
+				JToken completedToken = item["completed_at_cycle"];
+				if (completedToken != null && completedToken.Type == JTokenType.Integer && completedToken.Value<int>() > 0)
+					task.CompletedAtCycle = completedToken.Value<int>();
 				if (task.SnoozeCount > 0)
 				{
 					task.Span = Math.Max(1, GetInt(item, "span", CycleTaskCalculator.SnoozeStep));
@@ -461,6 +486,9 @@ namespace OniPlus.CycleCountdown
 			copy.SpanStartCycle = 0;
 			copy.Span = 0;
 			copy.SnoozeCount = 0;
+			copy.CompletedAtCycle = null;
+			if (copy.OriginalTargetCycle > 0)
+				copy.TargetCycle = copy.OriginalTargetCycle;
 			return copy;
 		}
 
@@ -679,6 +707,7 @@ namespace OniPlus.CycleCountdown
 			{
 				["id"] = task.Id,
 				["target_cycle"] = task.TargetCycle,
+				["original_target_cycle"] = task.OriginalTargetCycle > 0 ? task.OriginalTargetCycle : task.TargetCycle,
 				["category_id"] = task.CategoryId,
 				["title"] = task.Title,
 				["note"] = task.Note ?? string.Empty,
@@ -686,7 +715,9 @@ namespace OniPlus.CycleCountdown
 				["created_order"] = task.CreatedOrder,
 				["span_start_cycle"] = task.SpanStartCycle,
 				["span"] = task.Span,
-				["snooze_count"] = task.SnoozeCount
+				["snooze_count"] = task.SnoozeCount,
+				["completed_at_cycle"] = task.CompletedAtCycle.HasValue
+					? new JValue(task.CompletedAtCycle.Value) : (JToken)JValue.CreateNull()
 			};
 		}
 
@@ -980,18 +1011,24 @@ namespace OniPlus.CycleCountdown
 			for (int i = 0; i < run.Count; i++)
 			{
 				CycleTaskItem task = run[i];
-				if (task.SnoozeCount > 0 && template != null)
+				int targetCycle = task.OriginalTargetCycle;
+				if (targetCycle <= 0 && template != null)
 				{
 					for (int j = 0; j < template.Tasks.Count; j++)
 					{
 						if (string.Equals(template.Tasks[j].Id, task.Id, StringComparison.Ordinal))
 						{
-							task.TargetCycle = template.Tasks[j].TargetCycle;
+							targetCycle = template.Tasks[j].TargetCycle;
 							break;
 						}
 					}
 				}
+				if (targetCycle <= 0)
+					targetCycle = task.TargetCycle;
+				task.TargetCycle = targetCycle;
+				task.OriginalTargetCycle = targetCycle;
 				task.Status = CycleTaskStatus.Pending;
+				task.CompletedAtCycle = null;
 				task.SnoozeCount = 0;
 				task.Span = 0;
 				task.SpanStartCycle = 0;
@@ -1091,6 +1128,7 @@ namespace OniPlus.CycleCountdown
 			{
 				Id = taskId,
 				TargetCycle = targetCycle,
+				OriginalTargetCycle = targetCycle,
 				CategoryId = categoryId,
 				Title = title.Trim(),
 				Note = (note ?? string.Empty).Trim(),
@@ -1098,7 +1136,8 @@ namespace OniPlus.CycleCountdown
 				CreatedOrder = ReserveCreatedOrder(),
 				SpanStartCycle = 0,
 				Span = 0,
-				SnoozeCount = 0
+				SnoozeCount = 0,
+				CompletedAtCycle = null
 			});
 			return Commit();
 		}
@@ -1121,6 +1160,8 @@ namespace OniPlus.CycleCountdown
 			if (FindCategory(categoryId) == null)
 				return Fail("请选择有效的任务分类。");
 			task.TargetCycle = targetCycle;
+			task.OriginalTargetCycle = targetCycle;
+			task.CompletedAtCycle = null;
 			task.CategoryId = categoryId;
 			task.Title = title.Trim();
 			task.Note = (note ?? string.Empty).Trim();
@@ -1151,24 +1192,49 @@ namespace OniPlus.CycleCountdown
 
 		internal bool SetTaskStatus(string taskId, CycleTaskStatus status)
 		{
-			return SetTaskStatus(Config != null ? Config.ActiveTemplateId : string.Empty, taskId, status);
+			return SetTaskStatus(Config != null ? Config.ActiveTemplateId : string.Empty, taskId, status, null);
 		}
 
 		internal bool SetTaskStatus(string templateId, string taskId, CycleTaskStatus status)
+		{
+			return SetTaskStatus(templateId, taskId, status, null);
+		}
+
+		internal bool SetTaskStatus(string templateId, string taskId, CycleTaskStatus status, int? completedAtCycle)
 		{
 			ClearError();
 			CycleTaskItem task = FindTaskInRun(templateId ?? Config.ActiveTemplateId, taskId);
 			if (task == null)
 				return Fail("任务不存在或已被删除。");
-			task.Status = status == CycleTaskStatus.Completed ? CycleTaskStatus.Completed
-				: status == CycleTaskStatus.Skipped ? CycleTaskStatus.Skipped : CycleTaskStatus.Pending;
+			if (status == CycleTaskStatus.Completed)
+			{
+				task.Status = CycleTaskStatus.Completed;
+				task.CompletedAtCycle = completedAtCycle.HasValue && completedAtCycle.Value > 0 ? completedAtCycle : null;
+			}
+			else if (status == CycleTaskStatus.Skipped)
+			{
+				task.Status = CycleTaskStatus.Skipped;
+				task.CompletedAtCycle = null;
+			}
+			else
+			{
+				task.Status = CycleTaskStatus.Pending;
+				task.CompletedAtCycle = null;
+				task.SnoozeCount = 0;
+				task.Span = 0;
+				task.SpanStartCycle = 0;
+				if (task.OriginalTargetCycle > 0)
+					task.TargetCycle = task.OriginalTargetCycle;
+			}
 			return Commit();
 		}
 
 		internal bool MarkCompleted(string taskId) => SetTaskStatus(taskId, CycleTaskStatus.Completed);
+		internal bool MarkCompleted(string taskId, int? completedAtCycle) => SetTaskStatus(Config != null ? Config.ActiveTemplateId : string.Empty, taskId, CycleTaskStatus.Completed, completedAtCycle);
 		internal bool MarkSkipped(string taskId) => SetTaskStatus(taskId, CycleTaskStatus.Skipped);
 		internal bool RestorePending(string taskId) => SetTaskStatus(taskId, CycleTaskStatus.Pending);
 		internal bool MarkCompleted(string templateId, string taskId) => SetTaskStatus(templateId, taskId, CycleTaskStatus.Completed);
+		internal bool MarkCompleted(string templateId, string taskId, int? completedAtCycle) => SetTaskStatus(templateId, taskId, CycleTaskStatus.Completed, completedAtCycle);
 		internal bool MarkSkipped(string templateId, string taskId) => SetTaskStatus(templateId, taskId, CycleTaskStatus.Skipped);
 		internal bool RestorePending(string templateId, string taskId) => SetTaskStatus(templateId, taskId, CycleTaskStatus.Pending);
 
@@ -1187,7 +1253,10 @@ namespace OniPlus.CycleCountdown
 				return Fail("当前显示周期必须为正整数。");
 			int newTarget = CycleTaskCalculator.SnoozeTarget(task.TargetCycle, currentDisplayCycle);
 			int span = CycleTaskCalculator.SnoozeStep;
+			if (task.OriginalTargetCycle <= 0)
+				task.OriginalTargetCycle = task.TargetCycle;
 			task.TargetCycle = newTarget;
+			task.CompletedAtCycle = null;
 			task.SpanStartCycle = newTarget - span;
 			task.Span = span;
 			task.SnoozeCount = Math.Max(0, task.SnoozeCount) + 1;
