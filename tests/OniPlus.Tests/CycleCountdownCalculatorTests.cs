@@ -566,7 +566,8 @@ namespace OniPlus.Tests
 			Assert.NotEqual(standard.Board.NearestPending.Color, compact.Board.NearestPending.Color);
 
 			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 10);
-			Assert.Equal(5, rows.Count);
+			Assert.Equal(3, rows.Count);
+			Assert.Equal(new[] { 0, 5, 20 }, rows.ConvertAll(row => row.Remaining).ToArray());
 			CycleHudRow overdueRow = rows[0];
 			CycleHudRow normalRow = rows[1];
 			Assert.Equal(CycleTaskDefaults.StandardTemplateId, overdueRow.TemplateId);
@@ -619,12 +620,11 @@ namespace OniPlus.Tests
 			foreach (CycleTaskItem task in placeholder.FindRun(CycleTaskDefaults.StandardTemplateId))
 				task.Status = CycleTaskStatus.Completed;
 			List<CycleHudRow> partialRows = CycleTaskCalculator.BuildHudRows(placeholder, 6);
-			Assert.Equal(4, partialRows.Count);
-			Assert.All(partialRows, row =>
-			{
-				Assert.Equal(CycleTaskDefaults.CompactTemplateId, row.TemplateId);
-				Assert.False(row.IsPlaceholder);
-			});
+			Assert.Single(partialRows);
+			Assert.Equal(CycleTaskDefaults.CompactTemplateId, partialRows[0].TemplateId);
+			Assert.Equal(15, partialRows[0].Display.TargetCycle);
+			Assert.Equal(9, partialRows[0].Remaining);
+			Assert.False(partialRows[0].IsPlaceholder);
 
 			foreach (CycleTaskItem task in placeholder.FindRun(CycleTaskDefaults.CompactTemplateId))
 				task.Status = CycleTaskStatus.Completed;
@@ -657,12 +657,12 @@ namespace OniPlus.Tests
 				config.EnabledTemplateIds.Add(id);
 			}
 			Assert.Equal(6, CycleTaskCalculator.BuildEnabledTemplateBoards(config, 1).Count);
-			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 1);
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 10);
 			Assert.Equal(5, rows.Count);
 			Assert.Equal(5, CycleCountdownHudLayout.CapsuleMaxVisibleRows);
 			for (int i = 0; i < rows.Count; i++)
 				Assert.Equal(i, rows[i].RowIndex);
-			Assert.Equal(2, CycleTaskCalculator.BuildHudRows(config, 1, 2).Count);
+			Assert.Equal(2, CycleTaskCalculator.BuildHudRows(config, 10, 2).Count);
 		}
 
 		[Fact]
@@ -692,7 +692,7 @@ namespace OniPlus.Tests
 		public void MultipleEnabledTemplates_MergePendingRowsByUrgency()
 		{
 			CycleTaskConfig config = MultiTemplateConfig();
-			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 6);
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 30);
 			Assert.Equal(5, rows.Count);
 			Assert.Equal(new[]
 			{
@@ -702,10 +702,62 @@ namespace OniPlus.Tests
 				CycleTaskDefaults.CompactTemplateId,
 				CycleTaskDefaults.StandardTemplateId
 			}, rows.ConvertAll(row => row.TemplateId).ToArray());
-			Assert.Equal(new[] { 4, 9, 24, 29, 44 }, rows.ConvertAll(row => row.Remaining).ToArray());
+			Assert.Equal(new[] { -20, -15, 0, 5, 20 }, rows.ConvertAll(row => row.Remaining).ToArray());
 			Assert.Equal("标准开荒", rows[0].LeftColumnText);
 			Assert.Equal("紧凑速通", rows[1].LeftColumnText);
 			Assert.Equal("标准开荒", rows[2].LeftColumnText);
+		}
+
+		[Fact]
+		public void HudRows_OnlyShowPendingTasksWithin20Cycles_WhenMixedWithDistantTasks()
+		{
+			CycleTaskConfig config = SingleTemplateConfig(
+				Task(48, 1, "rem-minus-2"),
+				Task(50, 2, "rem-0"),
+				Task(60, 3, "rem-10"),
+				Task(70, 4, "rem-20"),
+				Task(71, 5, "rem-21"),
+				Task(100, 6, "rem-50"));
+
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 50);
+			Assert.Equal(20, CycleTaskCalculator.HudNearWindowCycles);
+			Assert.Equal(new[] { "rem-minus-2", "rem-0", "rem-10", "rem-20" }, rows.ConvertAll(row => row.TaskId).ToArray());
+			Assert.Equal(new[] { -2, 0, 10, 20 }, rows.ConvertAll(row => row.Remaining).ToArray());
+			Assert.DoesNotContain(rows, row => row.TaskId == "rem-21" || row.TaskId == "rem-50");
+		}
+
+		[Fact]
+		public void HudRows_ShowOnlyNearestPendingTask_WhenAllTasksAreBeyond20Cycles()
+		{
+			CycleTaskConfig config = SingleTemplateConfig(
+				Task(125, 1, "rem-25", CycleTaskDefaults.SurvivalCategoryId, "最近的远期任务"),
+				Task(140, 2, "rem-40", CycleTaskDefaults.EnergyCategoryId, "更远的远期任务"));
+
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 100);
+			Assert.Single(rows);
+			Assert.Equal("rem-25", rows[0].TaskId);
+			Assert.Equal(25, rows[0].Remaining);
+			Assert.True(rows[0].HasPending);
+			Assert.False(rows[0].IsPlaceholder);
+			Assert.Equal("最近的远期任务", CycleTaskCalculator.BuildHudRowTitle(rows[0], 1));
+		}
+
+		[Fact]
+		public void HudRows_TruncateToFive_WhenMoreThanFiveTasksAreWithin20Cycles()
+		{
+			CycleTaskConfig config = SingleTemplateConfig(
+				Task(50, 1, "within-0"),
+				Task(52, 2, "within-2"),
+				Task(54, 3, "within-4"),
+				Task(56, 4, "within-6"),
+				Task(58, 5, "within-8"),
+				Task(60, 6, "within-10"));
+
+			List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(config, 50);
+			Assert.Equal(5, rows.Count);
+			Assert.Equal(new[] { 0, 2, 4, 6, 8 }, rows.ConvertAll(row => row.Remaining).ToArray());
+			for (int i = 0; i < rows.Count; i++)
+				Assert.Equal(i, rows[i].RowIndex);
 		}
 
 		[Fact]
@@ -774,7 +826,7 @@ namespace OniPlus.Tests
 			Assert.Equal(rows[1].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(rows[1], 2));
 
 			CycleTaskConfig single = CycleTaskDefaults.CreateDefaultConfig();
-			List<CycleHudRow> singleRows = CycleTaskCalculator.BuildHudRows(single, 4);
+			List<CycleHudRow> singleRows = CycleTaskCalculator.BuildHudRows(single, 10);
 			Assert.Equal(singleRows[0].Display.Task.Title, CycleTaskCalculator.BuildHudRowTitle(singleRows[0], 1));
 			Assert.Equal("生存基建", singleRows[0].LeftColumnText);
 			Assert.Equal("能源工业", singleRows[1].LeftColumnText);

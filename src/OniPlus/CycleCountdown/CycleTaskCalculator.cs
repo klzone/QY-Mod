@@ -12,6 +12,7 @@ namespace OniPlus.CycleCountdown
 	internal static class CycleTaskCalculator
 	{
 		internal const int SnoozeStep = 5;
+		internal const int HudNearWindowCycles = 20;
 		internal const float UrgentUpperRatio = 0.20f;
 		internal const float WarningUpperRatio = 0.50f;
 		internal const float HoverCloseDelaySeconds = 0.5f;
@@ -331,6 +332,16 @@ namespace OniPlus.CycleCountdown
 				});
 			}
 			rows.Sort(CompareHudRows);
+			if (rows.Count > 0 && rows[0].HasPending)
+			{
+				int nearCount = 0;
+				while (nearCount < rows.Count && rows[nearCount].HasPending && rows[nearCount].Remaining <= HudNearWindowCycles)
+					nearCount++;
+				if (nearCount > 0)
+					rows.RemoveRange(nearCount, rows.Count - nearCount);
+				else if (rows.Count > 1)
+					rows.RemoveRange(1, rows.Count - 1);
+			}
 			int count = maxVisibleRows < 1 ? 1 : (maxVisibleRows > CycleCountdownHudLayout.CapsuleMaxVisibleRows ? CycleCountdownHudLayout.CapsuleMaxVisibleRows : maxVisibleRows);
 			if (rows.Count > count)
 				rows.RemoveRange(count, rows.Count - count);

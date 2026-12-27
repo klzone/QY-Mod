@@ -453,7 +453,7 @@ namespace OniPlus.Tests
 				CycleCountdownHudPalette.EffectiveClockBlock(SceneBlack));
 
 			CycleTaskConfig single = CycleTaskDefaults.CreateDefaultConfig();
-			List<CycleHudRow> singleRows = CycleTaskCalculator.BuildHudRows(single, 4);
+			List<CycleHudRow> singleRows = CycleTaskCalculator.BuildHudRows(single, 10);
 			Assert.True(singleRows.Count >= 2);
 			Assert.Equal("生存基建", singleRows[0].LeftColumnText);
 			Assert.Equal("能源工业", singleRows[1].LeftColumnText);
@@ -468,7 +468,7 @@ namespace OniPlus.Tests
 			foreach (CycleTaskItem task in compact.Tasks)
 				compactRun.Add(task.Clone());
 			multi.TemplateRuns[CycleTaskDefaults.CompactTemplateId] = compactRun;
-			List<CycleHudRow> multiRows = CycleTaskCalculator.BuildHudRows(multi, 4);
+			List<CycleHudRow> multiRows = CycleTaskCalculator.BuildHudRows(multi, 10);
 			Assert.True(multiRows.Count >= 2);
 			Assert.Equal("主星", multiRows[0].LeftColumnText);
 			Assert.Equal("副星", multiRows[1].LeftColumnText);
