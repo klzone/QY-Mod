@@ -5,6 +5,7 @@ using HarmonyLib;
 using KMod;
 using OniPlus.Blueprints;
 using OniPlus.Content;
+using OniPlus.CycleCountdown;
 using OniPlus.UI;
 using PeterHan.PLib.Actions;
 using PeterHan.PLib.Core;
@@ -108,6 +109,8 @@ namespace OniPlus.Platform
 			try
 			{
 				OniPlusHudButton.EnsureCreated();
+				CycleCountdownHud.EnsureCreated();
+				CycleCountdownHudGuard.EnsureAttached();
 			}
 			catch (Exception ex)
 			{
@@ -125,6 +128,8 @@ namespace OniPlus.Platform
 			try
 			{
 				OniPlusHudButton.DestroyInstance();
+				CycleCountdownHudGuard.Detach();
+				CycleCountdownHud.DestroyInstance();
 				OniPlusPinnedImageOverlay.DestroyInstance();
 				BlueprintSchematicRenderer.ClearCache();
 			}

@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>OniPlus.Tests</RootNamespace>
+    <AssemblyName>OniPlus.Tests</AssemblyName>
+  </PropertyGroup>
+
+  <!-- Only engine-independent CycleCountdown files are linked. The tests never
+       reference Unity or ONI game assemblies. -->
+  <ItemGroup>
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleTaskModels.cs" Link="Linked/CycleTaskModels.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleTaskCalculator.cs" Link="Linked/CycleTaskCalculator.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleTaskStore.cs" Link="Linked/CycleTaskStore.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleReminderPlanner.cs" Link="Linked/CycleReminderPlanner.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownHudLayout.cs" Link="Linked/CycleCountdownHudLayout.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownHudPalette.cs" Link="Linked/CycleCountdownHudPalette.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownPointerPolicy.cs" Link="Linked/CycleCountdownPointerPolicy.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleCountdownRuntimeSafety.cs" Link="Linked/CycleCountdownRuntimeSafety.cs" />
+    <Compile Include="../../src/OniPlus/CycleCountdown/CycleHudReloadPolicy.cs" Link="Linked/CycleHudReloadPolicy.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>
