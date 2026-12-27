@@ -310,6 +310,169 @@ namespace OniPlus.Tests
 			AssertHudRowsUsable(refilled);
 		}
 
+		[Fact]
+		public void CompletedCycle200To230_StaysVisibleAcrossAutoReloads_ManualRefresh_AndStaleModal()
+		{
+			CycleTaskStore store = CycleTaskStore.LoadFrom(configPath);
+			Assert.True(store.SetTemplateEnabled(CycleTaskDefaults.CompactTemplateId, true));
+			Assert.True(store.SetHudPosition(0.42114535f, 0.9810703f));
+
+			foreach (string templateId in new[] { CycleTaskDefaults.StandardTemplateId, CycleTaskDefaults.CompactTemplateId })
+			{
+				List<CycleTaskItem> run = store.Config.FindRun(templateId);
+				Assert.NotNull(run);
+				Assert.NotEmpty(run);
+				foreach (CycleTaskItem task in run)
+				{
+					if (task.Status == CycleTaskStatus.Pending)
+						Assert.True(store.MarkCompleted(templateId, task.Id, 200));
+				}
+			}
+
+			// Cycle 200 finishes every task. Through 230 there are zero pending tasks and
+			// the capsule must still render its non-empty placeholder row.
+			for (int cycle = 200; cycle <= 230; cycle++)
+			{
+				foreach (CycleTemplate template in store.Config.Templates)
+				{
+					if (!store.IsTemplateEnabled(template.Id))
+						continue;
+					List<CycleTaskItem> run = store.Config.FindRun(template.Id) ?? new List<CycleTaskItem>();
+					Assert.DoesNotContain(run, t => t.Status == CycleTaskStatus.Pending);
+				}
+				List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(store.Config, cycle);
+				Assert.Single(rows);
+				Assert.True(rows[0].IsPlaceholder);
+				Assert.False(rows[0].HasPending);
+				Assert.False(string.IsNullOrWhiteSpace(rows[0].ShortName));
+				Assert.False(string.IsNullOrWhiteSpace(rows[0].CategoryShortName));
+				Assert.False(string.IsNullOrWhiteSpace(rows[0].LeftColumnText));
+				Assert.False(string.IsNullOrWhiteSpace(CycleTaskCalculator.BuildHudRowTitle(rows[0], 2)));
+				Assert.False(string.IsNullOrWhiteSpace(CycleTaskCalculator.BuildHudRowCountdownText(rows[0])));
+			}
+
+			float[,] resolutions = { { 1600f, 900f }, { 1280f, 720f }, { 1920f, 1080f }, { 2560f, 1440f } };
+			int lastReload = 209;
+			bool pending = false;
+			int reloads = 0;
+			for (int cycle = 210; cycle <= 230; cycle++)
+			{
+				bool busy = cycle == 212 || cycle == 226;
+				CycleHudReloadAction action = CycleHudReloadPolicy.PlanCycleReload(
+					cycle, lastReload, store.Config.HudVisible, busy, pending);
+				if (action == CycleHudReloadAction.Defer)
+				{
+					pending = true;
+					continue;
+				}
+				if (action != CycleHudReloadAction.Reload)
+					continue;
+				pending = false;
+				lastReload = cycle;
+				reloads++;
+				List<CycleHudRow> rows = CycleTaskCalculator.BuildHudRows(store.Config, cycle);
+				for (int i = 0; i < resolutions.GetLength(0); i++)
+				{
+					float canvasW = resolutions[i, 0];
+					float canvasH = resolutions[i, 1];
+					float capsuleW = CycleCountdownHudLayout.CapsuleSize(canvasW).Width;
+					float capsuleH = CycleCountdownHudLayout.CapsuleStackHeight(rows.Count);
+					CycleHudPoint point = CycleCountdownRuntimeSafety.ResolveCapsulePosition(
+						canvasW, canvasH, capsuleW, capsuleH, store.Config.HudHasCustomPosition,
+						store.Config.HudXRatio, store.Config.HudYRatio, 8f, canvasH - 84f - capsuleH);
+					Assert.True(CycleCountdownRuntimeSafety.IsFinite(point.X));
+					Assert.True(CycleCountdownRuntimeSafety.IsFinite(point.Y));
+					Assert.InRange(point.X, 8f, canvasW - capsuleW - 8f);
+					Assert.InRange(point.Y, 8f, canvasH - capsuleH - 8f);
+
+					CycleHudHealthSnapshot snapshot = HealthyHudGeometry(canvasW, canvasH, capsuleW, capsuleH, point);
+					Assert.Equal(string.Empty, CycleHudReloadPolicy.DescribeHealthIssue(snapshot));
+					Assert.False(CycleHudReloadPolicy.IsHealthReloadNeeded(snapshot));
+				}
+			}
+			Assert.Equal(10, reloads);
+			Assert.Equal(229, lastReload);
+			Assert.False(pending);
+			Assert.Equal(CycleHudReloadAction.None,
+				CycleHudReloadPolicy.PlanCycleReload(230, lastReload, store.Config.HudVisible, false, pending));
+
+			// Stale native modal flags must not disable the Canvas or suppress the health check.
+			var staleModal = new CycleNativeModalState
+			{
+				PauseFlag = true,
+				PauseVisible = false,
+				FullscreenFlag = true,
+				FullscreenVisible = false
+			};
+			Assert.False(staleModal.Blocked);
+			Assert.True(CycleCountdownRuntimeSafety.CanvasEnabledForNativeModal(staleModal.Blocked));
+			Assert.True(CycleHudReloadPolicy.ShouldCheckHealth(true, staleModal.Blocked));
+
+			// A real modal still protects the HUD while open and recovers once closed.
+			var realModal = new CycleNativeModalState { PauseFlag = false, PauseVisible = true };
+			Assert.True(realModal.Blocked);
+			Assert.False(CycleCountdownRuntimeSafety.CanvasEnabledForNativeModal(realModal.Blocked));
+			Assert.False(CycleHudReloadPolicy.ShouldCheckHealth(true, realModal.Blocked));
+			var closedModal = new CycleNativeModalState();
+			Assert.False(closedModal.Blocked);
+			Assert.True(CycleCountdownRuntimeSafety.CanvasEnabledForNativeModal(closedModal.Blocked));
+			Assert.True(CycleHudReloadPolicy.ShouldCheckHealth(true, closedModal.Blocked));
+
+			// Manual refresh forces visibility back on even if the config file was hidden,
+			// and repeated rebuilds keep the same safe position and healthy geometry.
+			Assert.True(store.SetHudVisible(false));
+			Assert.False(CycleTaskStore.LoadFrom(configPath).Config.HudVisible);
+			Assert.Equal(CycleHudReloadAction.None,
+				CycleHudReloadPolicy.PlanCycleReload(230, lastReload, false, false, false));
+			for (int attempt = 0; attempt < 3; attempt++)
+			{
+				Assert.True(CycleHudReloadPolicy.ShouldForceReload(true, false));
+				Assert.True(store.SetHudVisible(true));
+				CycleTaskStore reloaded = CycleTaskStore.LoadFrom(configPath);
+				Assert.True(reloaded.Config.HudVisible);
+				Assert.True(reloaded.Config.HudHasCustomPosition);
+				Assert.Equal(0.42114535f, reloaded.Config.HudXRatio, 4);
+				Assert.Equal(0.9810703f, reloaded.Config.HudYRatio, 4);
+				float capsuleW = CycleCountdownHudLayout.CapsuleSize(1280f).Width;
+				float capsuleH = CycleCountdownHudLayout.CapsuleStackHeight(1);
+				CycleHudPoint point = CycleCountdownRuntimeSafety.ResolveCapsulePosition(
+					1280f, 720f, capsuleW, capsuleH, reloaded.Config.HudHasCustomPosition,
+					reloaded.Config.HudXRatio, reloaded.Config.HudYRatio, 8f, 720f - 84f - capsuleH);
+				Assert.Equal(string.Empty, CycleHudReloadPolicy.DescribeHealthIssue(
+					HealthyHudGeometry(1280f, 720f, capsuleW, capsuleH, point)));
+			}
+		}
+
+		private static CycleHudHealthSnapshot HealthyHudGeometry(float canvasW, float canvasH,
+			float capsuleW, float capsuleH, CycleHudPoint point)
+		{
+			return new CycleHudHealthSnapshot
+			{
+				InstanceAlive = true,
+				RootAlive = true,
+				RootActiveInHierarchy = true,
+				CapsuleAlive = true,
+				CapsuleActiveInHierarchy = true,
+				CanvasAlive = true,
+				CanvasEnabled = true,
+				RaycasterAlive = true,
+				DriverAlive = true,
+				CapsuleWidth = capsuleW,
+				CapsuleHeight = capsuleH,
+				RootScaleX = 1f,
+				RootScaleY = 1f,
+				RootScaleZ = 1f,
+				CapsuleScaleX = 1f,
+				CapsuleScaleY = 1f,
+				CapsuleScaleZ = 1f,
+				GeometryAvailable = true,
+				CanvasWidth = canvasW,
+				CanvasHeight = canvasH,
+				AnchoredX = point.X,
+				AnchoredY = point.Y
+			};
+		}
+
 		private static void AssertHudRowsUsable(List<CycleHudRow> rows)
 		{
 			Assert.NotNull(rows);

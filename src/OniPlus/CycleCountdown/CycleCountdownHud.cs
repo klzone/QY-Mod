@@ -29,6 +29,8 @@ namespace OniPlus.CycleCountdown
 		private static CycleReminderPlanner sessionPlanner;
 		private static bool sessionInitialCheckDone;
 		private static bool sessionReminderDeferredForMain;
+		private static FieldInfo fullscreenActiveScreenField;
+		private static FieldInfo fullscreenScreenDataScreenField;
 
 		private RectTransform canvasRect;
 		private RectTransform hudRootRect;
@@ -142,12 +144,74 @@ namespace OniPlus.CycleCountdown
 					snapshot.CapsuleScaleY = capsuleScale.y;
 					snapshot.CapsuleScaleZ = capsuleScale.z;
 				}
+				if (snapshot.RootAlive && snapshot.CapsuleAlive && instance.canvasRect != null)
+				{
+					Rect canvasRectSize = instance.canvasRect.rect;
+					Vector2 anchoredPosition = instance.capsuleRect.anchoredPosition;
+					snapshot.GeometryAvailable = true;
+					snapshot.CanvasWidth = canvasRectSize.width;
+					snapshot.CanvasHeight = canvasRectSize.height;
+					snapshot.AnchoredX = anchoredPosition.x;
+					snapshot.AnchoredY = anchoredPosition.y;
+				}
 			}
 			catch
 			{
 				snapshot.InstanceAlive = false;
 			}
 			return snapshot;
+		}
+
+		internal CycleHudDiagnosticSnapshot CaptureDiagnosticSnapshot(string stage, string reason)
+		{
+			var snapshot = new CycleHudDiagnosticSnapshot
+			{
+				Stage = stage ?? string.Empty,
+				Reason = reason ?? string.Empty,
+				HudVisible = store != null && store.Config != null && store.Config.HudVisible,
+				RowCount = hudRowData != null ? hudRowData.Count : 0
+			};
+			try
+			{
+				snapshot.NativeModal = GetNativeModalState();
+				Transform parent = hudRootRect != null ? hudRootRect.parent : null;
+				snapshot.ParentName = parent != null ? parent.name : "n/a";
+				snapshot.ParentActive = parent != null && parent.gameObject != null && parent.gameObject.activeInHierarchy;
+				snapshot.HudCanvasEnabled = hudCanvas is Behaviour canvasBehaviour && canvasBehaviour.enabled;
+				if (capsuleRect != null)
+				{
+					Vector2 anchored = capsuleRect.anchoredPosition;
+					Rect rect = capsuleRect.rect;
+					snapshot.AnchoredX = anchored.x;
+					snapshot.AnchoredY = anchored.y;
+					snapshot.RectWidth = rect.width;
+					snapshot.RectHeight = rect.height;
+				}
+				if (canvasRect != null)
+				{
+					Rect canvasSize = canvasRect.rect;
+					snapshot.CanvasWidth = canvasSize.width;
+					snapshot.CanvasHeight = canvasSize.height;
+				}
+			}
+			catch
+			{
+			}
+			return snapshot;
+		}
+
+		internal static void LogHudDiagnostic(CycleCountdownHud hud, string stage, string reason)
+		{
+			if (hud == null)
+				return;
+			try
+			{
+				Debug.Log(CycleHudReloadPolicy.FormatHudDiagnostic(hud.CaptureDiagnosticSnapshot(stage, reason)));
+			}
+			catch (Exception ex)
+			{
+				Debug.LogWarning("[OniPlus] CycleCountdown HUD diagnostic log failed: " + ex.Message);
+			}
 		}
 
 		internal static void EnsureCreated()
@@ -256,6 +320,11 @@ namespace OniPlus.CycleCountdown
 
 		internal static CycleCountdownHud ForceReloadHud(string reason)
 		{
+			return ForceReloadHud(reason, null);
+		}
+
+		internal static CycleCountdownHud ForceReloadHud(string reason, CycleTaskStore preferredStore)
+		{
 			GameObject go = null;
 			GameObject driverGo = null;
 			CycleCountdownHudUpdateDriver createdDriver = null;
@@ -265,7 +334,7 @@ namespace OniPlus.CycleCountdown
 				if (Game.Instance == null)
 					return null;
 				CycleCountdownHud old = Instance;
-				CycleTaskStore carriedStore = old != null ? old.store : sessionStore;
+				CycleTaskStore carriedStore = preferredStore ?? (old != null ? old.store : null) ?? sessionStore;
 				CycleReminderPlanner carriedPlanner = old != null ? old.planner : sessionPlanner;
 				bool carriedInitialCheckDone = old != null ? old.initialCheckDone : sessionInitialCheckDone;
 				bool carriedReminderDeferredForMain = old != null ? old.reminderDeferredForMain : sessionReminderDeferredForMain;
@@ -311,6 +380,7 @@ namespace OniPlus.CycleCountdown
 				try { CycleCountdownHudGuard.NotifyReloaded(); } catch { }
 				Debug.Log("[OniPlus] CycleCountdown HUD rebuilt (" + reason + "). Config="
 					+ (created.store != null ? created.store.FilePath : "n/a"));
+				LogHudDiagnostic(created, "reload", reason);
 				return created;
 			}
 			catch (Exception ex)
@@ -693,11 +763,109 @@ namespace OniPlus.CycleCountdown
 
 		internal static bool IsNativeModalState()
 		{
+			return GetNativeModalState().Blocked;
+		}
+
+		/// <summary>
+		/// Resolves native modal state for both diagnostics and HUD suppression. The
+		/// raw native flags are kept for logging, while blocking is based on screens
+		/// that are actually active in the hierarchy. ManagementMenu may retain a
+		/// stale activeScreen reference after a fullscreen UI closes or is destroyed,
+		/// which would otherwise disable the nested HUD Canvas forever and skip every
+		/// reload and health check.
+		/// </summary>
+		private static CycleNativeModalState GetNativeModalState()
+		{
+			var state = new CycleNativeModalState();
 			PauseScreen pause = PauseScreen.Instance;
-			bool pauseActive = pause != null && pause.IsActive();
+			if (pause != null)
+			{
+				try { state.PauseFlag = pause.IsActive(); }
+				catch { state.PauseFlag = false; }
+				bool pauseHierarchyActive = false;
+				try { pauseHierarchyActive = pause.gameObject != null && pause.gameObject.activeInHierarchy; }
+				catch { pauseHierarchyActive = false; }
+				state.PauseVisible = CycleCountdownRuntimeSafety.ResolvePauseModalVisible(
+					state.PauseFlag, pauseHierarchyActive);
+			}
 			ManagementMenu management = ManagementMenu.Instance;
-			bool managementFullscreen = management != null && management.IsFullscreenUIActive();
-			return pauseActive || managementFullscreen;
+			if (management != null)
+			{
+				try { state.FullscreenFlag = management.IsFullscreenUIActive(); }
+				catch { state.FullscreenFlag = false; }
+				if (state.FullscreenFlag)
+				{
+					bool activeScreenVisible;
+					bool resolved = TryResolveActiveFullscreenScreenVisible(management, out activeScreenVisible);
+					state.FullscreenVisible = resolved
+						? CycleCountdownRuntimeSafety.ResolveFullscreenModalVisible(true, activeScreenVisible)
+						: true;
+				}
+			}
+			return state;
+		}
+
+		private static bool TryResolveActiveFullscreenScreenVisible(ManagementMenu management, out bool visible)
+		{
+			visible = false;
+			if (management == null)
+				return false;
+			try
+			{
+				Type managementType = management.GetType();
+				if (fullscreenActiveScreenField == null || fullscreenActiveScreenField.DeclaringType != managementType)
+				{
+					fullscreenActiveScreenField = managementType.GetField("activeScreen",
+						BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+				}
+				if (fullscreenActiveScreenField == null)
+					return false;
+				object screenData = fullscreenActiveScreenField.GetValue(management);
+				if (screenData == null)
+					return true;
+				Type screenDataType = screenData.GetType();
+				if (fullscreenScreenDataScreenField == null || fullscreenScreenDataScreenField.DeclaringType != screenDataType)
+				{
+					fullscreenScreenDataScreenField = screenDataType.GetField("screen",
+						BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+				}
+				if (fullscreenScreenDataScreenField == null)
+					return false;
+				KScreen screen = fullscreenScreenDataScreenField.GetValue(screenData) as KScreen;
+				visible = IsFullscreenScreenVisible(screen);
+				return true;
+			}
+			catch
+			{
+				return false;
+			}
+		}
+
+		private static bool IsFullscreenScreenVisible(KScreen screen)
+		{
+			if (screen == null)
+				return false;
+			GameObject screenObject = screen.gameObject;
+			if (screenObject == null || !screenObject.activeInHierarchy)
+				return false;
+			// ResearchScreen overrides KScreen.Show(bool) to fade its CanvasGroup
+			// instead of toggling its GameObject, so alpha also decides visibility.
+			try
+			{
+				Component canvasGroup = screenObject.GetComponent("CanvasGroup");
+				if (canvasGroup != null)
+				{
+					PropertyInfo alphaProperty = canvasGroup.GetType().GetProperty("alpha",
+						BindingFlags.Instance | BindingFlags.Public);
+					object alphaValue = alphaProperty != null ? alphaProperty.GetValue(canvasGroup, null) : null;
+					if (alphaValue is float && (float)alphaValue <= 0.001f)
+						return false;
+				}
+			}
+			catch
+			{
+			}
+			return true;
 		}
 
 		private static bool IsOniPlusModalState()
@@ -711,12 +879,9 @@ namespace OniPlus.CycleCountdown
 			bool mainPanelOpen = OniPlusMainScreen.IsPanelOpen;
 			bool settingsOpen = CycleCountdownSettingsScreen.IsOpen;
 			bool decisionOpen = CycleCountdownDecisionDialog.IsOpen;
-			PauseScreen pause = PauseScreen.Instance;
-			bool pauseActive = pause != null && pause.IsActive();
-			ManagementMenu management = ManagementMenu.Instance;
-			bool managementFullscreen = management != null && management.IsFullscreenUIActive();
+			CycleNativeModalState nativeState = GetNativeModalState();
 			return CycleCountdownPointerPolicy.IsExplicitModalBlocked(
-				mainPanelOpen, settingsOpen, decisionOpen, pauseActive, managementFullscreen);
+				mainPanelOpen, settingsOpen, decisionOpen, nativeState.PauseVisible, nativeState.FullscreenVisible);
 		}
 
 		private void SubscribeNewDay()

@@ -617,7 +617,7 @@ namespace OniPlus.CycleCountdown
 			}
 			if (CycleHudReloadPolicy.ShouldForceReload(false, nextVisible))
 			{
-				CycleCountdownHud rebuilt = CycleCountdownHud.ForceReloadHud();
+				CycleCountdownHud rebuilt = CycleCountdownHud.ForceReloadHud("manual-toggle", store);
 				if (rebuilt != null)
 					hud = rebuilt;
 				else
@@ -640,13 +640,16 @@ namespace OniPlus.CycleCountdown
 				ShowError(StoreErrorOr("切换 HUD 显隐失败。"));
 				return;
 			}
-			CycleCountdownHud rebuilt = CycleCountdownHud.ForceReloadHud();
+			CycleCountdownHud rebuilt = CycleCountdownHud.ForceReloadHud("manual-refresh", store);
 			if (rebuilt == null)
 			{
+				Debug.LogWarning("[OniPlus] CycleCountdown manual refresh failed. reason=manual-refresh stage=manual-refresh hudVisible="
+					+ (store.Config != null && store.Config.HudVisible));
 				ShowError("顶部倒计时 HUD 强制刷新失败，请稍后重试。");
 				return;
 			}
 			hud = rebuilt;
+			CycleCountdownHud.LogHudDiagnostic(rebuilt, "manual-refresh", "manual-refresh");
 			ApplySuccess("顶部倒计时 HUD 已强制重建刷新。");
 		}
 

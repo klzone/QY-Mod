@@ -21,6 +21,33 @@ namespace OniPlus.CycleCountdown
 	/// </summary>
 	internal static class CycleCountdownRuntimeSafety
 	{
+		internal static bool ResolvePauseModalVisible(bool rawActiveFlag, bool screenActiveInHierarchy)
+		{
+			// PauseScreen is shown/hidden through KScreen.Show(bool) (GameObject active),
+			// while KScreen.IsActive() only mirrors a separate flag that can go stale.
+			return screenActiveInHierarchy;
+		}
+
+		internal static bool ResolveFullscreenModalVisible(bool rawFullscreenFlag, bool activeScreenVisible)
+		{
+			// ManagementMenu.IsFullscreenUIActive() trusts a cached activeScreen field
+			// that can outlive the actual screen. Only a genuinely visible screen blocks.
+			return rawFullscreenFlag && activeScreenVisible;
+		}
+
+		internal static bool ResolveNativeModalState(bool pauseVisible, bool fullscreenVisible)
+		{
+			// Native APIs may leave stale flags behind after a screen closes.
+			// Only screens that are actually active in the hierarchy may suppress
+			// the HUD Canvas or block pointer interaction.
+			return pauseVisible || fullscreenVisible;
+		}
+
+		internal static bool CanvasEnabledForNativeModal(bool nativeBlocked)
+		{
+			return !nativeBlocked;
+		}
+
 		internal static bool IsFinite(float value)
 		{
 			return !float.IsNaN(value) && !float.IsInfinity(value);

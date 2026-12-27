@@ -155,6 +155,126 @@ namespace OniPlus.Tests
 		}
 
 		[Fact]
+		public void NativeModalResolution_UsesRealScreenVisibility_AndRecoversFromStaleFlags()
+		{
+			// PauseScreen is toggled through GameObject.SetActive; KScreen.isActive can lag behind.
+			Assert.True(CycleCountdownRuntimeSafety.ResolvePauseModalVisible(false, true));
+			Assert.False(CycleCountdownRuntimeSafety.ResolvePauseModalVisible(true, false));
+			Assert.True(CycleCountdownRuntimeSafety.ResolvePauseModalVisible(true, true));
+			Assert.False(CycleCountdownRuntimeSafety.ResolvePauseModalVisible(false, false));
+
+			// ManagementMenu.activeScreen can outlive the fullscreen screen it points at.
+			Assert.True(CycleCountdownRuntimeSafety.ResolveFullscreenModalVisible(true, true));
+			Assert.False(CycleCountdownRuntimeSafety.ResolveFullscreenModalVisible(true, false));
+			Assert.False(CycleCountdownRuntimeSafety.ResolveFullscreenModalVisible(false, true));
+			Assert.False(CycleCountdownRuntimeSafety.ResolveFullscreenModalVisible(false, false));
+
+			// Stale raw flags from both native APIs must not suppress the HUD or skip health checks.
+			var stale = new CycleNativeModalState
+			{
+				PauseFlag = true,
+				PauseVisible = false,
+				FullscreenFlag = true,
+				FullscreenVisible = false
+			};
+			Assert.False(stale.Blocked);
+			Assert.True(CycleCountdownRuntimeSafety.CanvasEnabledForNativeModal(stale.Blocked));
+			Assert.True(CycleHudReloadPolicy.ShouldCheckHealth(true, stale.Blocked));
+
+			// A genuinely visible pause or fullscreen screen still blocks and suppresses the Canvas.
+			var pauseVisible = new CycleNativeModalState { PauseFlag = false, PauseVisible = true };
+			Assert.True(pauseVisible.Blocked);
+			Assert.False(CycleCountdownRuntimeSafety.CanvasEnabledForNativeModal(pauseVisible.Blocked));
+			Assert.False(CycleHudReloadPolicy.ShouldCheckHealth(true, pauseVisible.Blocked));
+
+			var fullscreenVisible = new CycleNativeModalState { FullscreenFlag = true, FullscreenVisible = true };
+			Assert.True(fullscreenVisible.Blocked);
+			Assert.False(CycleCountdownRuntimeSafety.CanvasEnabledForNativeModal(fullscreenVisible.Blocked));
+			Assert.False(CycleHudReloadPolicy.ShouldCheckHealth(true, fullscreenVisible.Blocked));
+
+			// After closing, both real flags resolve back to healthy and the Canvas is re-enabled.
+			var closed = new CycleNativeModalState();
+			Assert.False(closed.Blocked);
+			Assert.True(CycleCountdownRuntimeSafety.CanvasEnabledForNativeModal(closed.Blocked));
+			Assert.True(CycleHudReloadPolicy.ShouldCheckHealth(true, closed.Blocked));
+		}
+
+		[Fact]
+		public void HealthChecks_DetectCapsulePositionAnomalies_AndAcceptSafeGeometry()
+		{
+			CycleHudHealthSnapshot healthy = HealthySnapshot();
+			healthy.GeometryAvailable = true;
+			healthy.CanvasWidth = 1280f;
+			healthy.CanvasHeight = 720f;
+			healthy.AnchoredX = 0.42114535f * (1280f - healthy.CapsuleWidth);
+			healthy.AnchoredY = 0.9810703f * (720f - healthy.CapsuleHeight);
+			Assert.True(CycleHudReloadPolicy.IsHealthyCapsulePosition(healthy));
+			Assert.Equal(string.Empty, CycleHudReloadPolicy.DescribeHealthIssue(healthy));
+
+			// Geometry unavailable (e.g. before first layout) must not false-positive.
+			CycleHudHealthSnapshot noGeometry = HealthySnapshot();
+			Assert.Equal(string.Empty, CycleHudReloadPolicy.DescribeHealthIssue(noGeometry));
+
+			// A zero-sized Canvas is transient during scene transitions and stays healthy.
+			CycleHudHealthSnapshot tinyCanvas = healthy;
+			tinyCanvas.CanvasWidth = 0f;
+			tinyCanvas.CanvasHeight = 0f;
+			Assert.Equal(string.Empty, CycleHudReloadPolicy.DescribeHealthIssue(tinyCanvas));
+
+			AssertIssue(healthy, (ref CycleHudHealthSnapshot s) => s.AnchoredX = float.NaN, "capsule-position-invalid");
+			AssertIssue(healthy, (ref CycleHudHealthSnapshot s) => s.AnchoredY = float.PositiveInfinity, "capsule-position-invalid");
+			AssertIssue(healthy, (ref CycleHudHealthSnapshot s) => s.CanvasWidth = float.NaN, "capsule-position-invalid");
+			AssertIssue(healthy, (ref CycleHudHealthSnapshot s) => s.AnchoredX = -100f, "capsule-position-invalid");
+			AssertIssue(healthy, (ref CycleHudHealthSnapshot s) => s.AnchoredY = 5000f, "capsule-position-invalid");
+			AssertIssue(healthy, (ref CycleHudHealthSnapshot s) => s.AnchoredX = s.CanvasWidth - s.CapsuleWidth + 20f, "capsule-position-invalid");
+		}
+
+		[Fact]
+		public void DiagnosticSnapshot_FormatsAllRequestedFields_WithInvariantNumbers()
+		{
+			var snapshot = new CycleHudDiagnosticSnapshot
+			{
+				Stage = "reload",
+				Reason = "manual-refresh",
+				ParentActive = true,
+				ParentName = "GUICanvas",
+				HudCanvasEnabled = true,
+				NativeModal = new CycleNativeModalState
+				{
+					PauseFlag = true,
+					PauseVisible = false,
+					FullscreenFlag = true,
+					FullscreenVisible = false
+				},
+				HudVisible = true,
+				RowCount = 1,
+				AnchoredX = 509.5f,
+				AnchoredY = 680.75f,
+				RectWidth = 396f,
+				RectHeight = 26f,
+				CanvasWidth = 1280f,
+				CanvasHeight = 720f
+			};
+			string text = CycleHudReloadPolicy.FormatHudDiagnostic(snapshot);
+			Assert.Contains("stage=reload", text);
+			Assert.Contains("reason=manual-refresh", text);
+			Assert.Contains("parentActive=True", text);
+			Assert.Contains("parent=GUICanvas", text);
+			Assert.Contains("hudCanvasEnabled=True", text);
+			Assert.Contains("nativeModal(pauseRaw=True,pauseVisible=False,fullscreenRaw=True,fullscreenVisible=False,blocked=False)", text);
+			Assert.Contains("hudVisible=True", text);
+			Assert.Contains("rowCount=1", text);
+			Assert.Contains("anchoredPos=(509.5,680.75)", text);
+			Assert.Contains("rectSize=(396,26)", text);
+			Assert.Contains("canvasSize=(1280,720)", text);
+
+			string defaults = CycleHudReloadPolicy.FormatHudDiagnostic(new CycleHudDiagnosticSnapshot());
+			Assert.Contains("parent=n/a", defaults);
+			Assert.Contains("rowCount=0", defaults);
+			Assert.Contains("nativeModal(pauseRaw=False,pauseVisible=False,fullscreenRaw=False,fullscreenVisible=False,blocked=False)", defaults);
+		}
+
+		[Fact]
 		public void ReloadDecision_PreservesPlanner_AndDoesNotRepeatHandledReminder()
 		{
 			var planner = new CycleReminderPlanner();

@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace OniPlus.CycleCountdown
 {
@@ -33,6 +34,42 @@ namespace OniPlus.CycleCountdown
 		public float CapsuleScaleX;
 		public float CapsuleScaleY;
 		public float CapsuleScaleZ;
+		public bool GeometryAvailable;
+		public float CanvasWidth;
+		public float CanvasHeight;
+		public float AnchoredX;
+		public float AnchoredY;
+	}
+
+	internal struct CycleNativeModalState
+	{
+		public bool PauseFlag;
+		public bool PauseVisible;
+		public bool FullscreenFlag;
+		public bool FullscreenVisible;
+
+		internal bool Blocked
+		{
+			get { return CycleCountdownRuntimeSafety.ResolveNativeModalState(PauseVisible, FullscreenVisible); }
+		}
+	}
+
+	internal struct CycleHudDiagnosticSnapshot
+	{
+		public string Stage;
+		public string Reason;
+		public bool ParentActive;
+		public bool HudCanvasEnabled;
+		public CycleNativeModalState NativeModal;
+		public bool HudVisible;
+		public int RowCount;
+		public float AnchoredX;
+		public float AnchoredY;
+		public float RectWidth;
+		public float RectHeight;
+		public float CanvasWidth;
+		public float CanvasHeight;
+		public string ParentName;
 	}
 
 	/// <summary>
@@ -48,6 +85,8 @@ namespace OniPlus.CycleCountdown
 		internal const float MinHealthyCapsuleSize = 1f;
 		internal const float MinHealthyScale = 0.01f;
 		internal const float MaxHealthyScale = 10f;
+		internal const float MinHealthyEdgeMargin = 8f;
+		internal const float HealthyPositionTolerance = 1f;
 
 		internal static bool ShouldReloadForCycle(int currentDisplayCycle, int lastReloadDisplayCycle)
 		{
@@ -129,7 +168,58 @@ namespace OniPlus.CycleCountdown
 				return "root-scale-invalid";
 			if (!IsHealthyScale(snapshot.CapsuleScaleX, snapshot.CapsuleScaleY, snapshot.CapsuleScaleZ))
 				return "capsule-scale-invalid";
+			if (snapshot.GeometryAvailable && !IsHealthyCapsulePosition(snapshot))
+				return "capsule-position-invalid";
 			return string.Empty;
+		}
+
+		internal static bool IsHealthyCapsulePosition(CycleHudHealthSnapshot snapshot)
+		{
+			if (!IsFinite(snapshot.AnchoredX) || !IsFinite(snapshot.AnchoredY))
+				return false;
+			if (!IsFinite(snapshot.CanvasWidth) || !IsFinite(snapshot.CanvasHeight))
+				return false;
+			if (snapshot.CanvasWidth < 2f || snapshot.CanvasHeight < 2f)
+				return true;
+			if (!IsFinite(snapshot.CapsuleWidth) || !IsFinite(snapshot.CapsuleHeight)
+				|| snapshot.CapsuleWidth <= MinHealthyCapsuleSize || snapshot.CapsuleHeight <= MinHealthyCapsuleSize)
+				return false;
+			float spanX = Math.Max(0f, snapshot.CanvasWidth - snapshot.CapsuleWidth);
+			float spanY = Math.Max(0f, snapshot.CanvasHeight - snapshot.CapsuleHeight);
+			float insetX = Math.Min(MinHealthyEdgeMargin, spanX * 0.5f);
+			float insetY = Math.Min(MinHealthyEdgeMargin, spanY * 0.5f);
+			float minX = insetX;
+			float maxX = Math.Max(minX, spanX - insetX);
+			float minY = insetY;
+			float maxY = Math.Max(minY, spanY - insetY);
+			return snapshot.AnchoredX >= minX - HealthyPositionTolerance
+				&& snapshot.AnchoredX <= maxX + HealthyPositionTolerance
+				&& snapshot.AnchoredY >= minY - HealthyPositionTolerance
+				&& snapshot.AnchoredY <= maxY + HealthyPositionTolerance;
+		}
+
+		internal static string FormatHudDiagnostic(CycleHudDiagnosticSnapshot snapshot)
+		{
+			return "[OniPlus] CycleCountdown HUD diagnostic stage=" + (snapshot.Stage ?? string.Empty)
+				+ " reason=" + (snapshot.Reason ?? string.Empty)
+				+ " parentActive=" + snapshot.ParentActive
+				+ " parent=" + (string.IsNullOrEmpty(snapshot.ParentName) ? "n/a" : snapshot.ParentName)
+				+ " hudCanvasEnabled=" + snapshot.HudCanvasEnabled
+				+ " nativeModal(pauseRaw=" + snapshot.NativeModal.PauseFlag
+				+ ",pauseVisible=" + snapshot.NativeModal.PauseVisible
+				+ ",fullscreenRaw=" + snapshot.NativeModal.FullscreenFlag
+				+ ",fullscreenVisible=" + snapshot.NativeModal.FullscreenVisible
+				+ ",blocked=" + snapshot.NativeModal.Blocked + ")"
+				+ " hudVisible=" + snapshot.HudVisible
+				+ " rowCount=" + snapshot.RowCount.ToString(CultureInfo.InvariantCulture)
+				+ " anchoredPos=(" + FormatNumber(snapshot.AnchoredX) + "," + FormatNumber(snapshot.AnchoredY) + ")"
+				+ " rectSize=(" + FormatNumber(snapshot.RectWidth) + "," + FormatNumber(snapshot.RectHeight) + ")"
+				+ " canvasSize=(" + FormatNumber(snapshot.CanvasWidth) + "," + FormatNumber(snapshot.CanvasHeight) + ")";
+		}
+
+		private static string FormatNumber(float value)
+		{
+			return value.ToString("0.##", CultureInfo.InvariantCulture);
 		}
 
 		internal static bool IsHealthyScale(float x, float y, float z)
